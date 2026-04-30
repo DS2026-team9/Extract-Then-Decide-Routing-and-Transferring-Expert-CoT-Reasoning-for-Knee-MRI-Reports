@@ -10,7 +10,6 @@ Evaluate Chain-of-Thought prompting and fine-tuning for knee MRI diagnosis.
 ## Structure
 - code/ → all scripts
 - data/ → local data only (not uploaded)
-- experiments/ → configs & runs
-- results/ → outputs
-- report/ → final paper
+- report/ → Project report
+- paper/ → final paper for Exam Track 1.0
 - JOURNAL.md → methodology log
