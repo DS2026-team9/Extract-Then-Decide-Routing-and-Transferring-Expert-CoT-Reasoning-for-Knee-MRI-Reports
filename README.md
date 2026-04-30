@@ -2,6 +2,13 @@
 # H5 + H6: CoT for Knee MRI
 
 Group: Team 9  
+Group Members :
+. Anupam Varshney
+. Samuel Wächtersbach
+. Mah Nesaei Sabina
+. David Boehler
+. Hou Yiqing
+
 Dataset: KneeCoT  
 
 ## Goal
