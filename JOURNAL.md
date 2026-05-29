@@ -142,4 +142,38 @@ Based on smoke-run analysis and external review, we switched the default model f
 2. **Stronger structured/XML output** at similar parameter count; ships with a proper `chat_template` (removes Llama-3 manual fallback as a failure source).
 3. **Aligns with KW21 plan** — Qwen was already chosen as a general-purpose baseline to separate domain pre-training effects from CoT prompting effects.
 
-A re-run with Qwen + the revised prompts is pending (install job 48172 submitted). Full-scale run remains `MAX_CASES=50`, `MAX_ROWS=200`.
+### Results: Qwen2.5-7B-Instruct smoke run (job 48172)
+We re-ran the smoke test with **Qwen/Qwen2.5-7B-Instruct** (4-bit, greedy) and the revised prompts (`run_id: 20260529T003512Z`, 5 cases / 30 yes-no rows):
+
+| Prompt | Parse rate | Acc (parsed) | AccCov | Macro-F1 | Yes F1 | No F1 |
+|--------|------------|--------------|--------|----------|--------|-------|
+| direct | 100% (30/30) | 80.0% | 80.0% | 0.720 | 0.870 | 0.571 |
+| CoT    | 100% (30/30) | **93.3%** | **93.3%** | **0.880** | **0.960** | **0.800** |
+
+**Comparison to OpenBioLLM (48170):** Parse rate rose from 86.7%/63.3% (direct/CoT) to 100%/100%. AccCov improved from 76.7%/43.3% to 80.0%/93.3%. The earlier CoT collapse (truncation, incomplete XML) is resolved; direct prompting no longer shows pure Yes-bias (20 Yes / 10 No predictions vs. 26 Yes / 0 No before).
+
+**Head-to-head (same 30 rows):** 24 both correct, 4 CoT-only correct, 2 both wrong, 0 direct-only correct. CoT fixes four cases direct misses without introducing new direct-only wins on this slice.
+
+**CoT generation modes:** `single_pass` 6/30 (20%), `two_stage` 24/30 (80%). Stage 2 is essential for format reliability — Stage 1 alone rarely yields a parseable `<FINAL_DIAGNOSIS>`, but the fallback achieves 100% parse rate at negligible extra cost.
+
+**Remaining failure mode — negated Chinese questions:** All errors are false negatives (gold=Yes, pred=No). On questions containing `未见` (7 rows): direct 2/7 correct, CoT 5/7 correct. Label anchoring helps but does not fully solve double-negation. In at least one ACL case, reasoning correctly states the ligament is normal (`未见明确异常`) but the model still outputs `No` — a polarity flip, not a parsing failure.
+
+**Complexity subgroups (small n):** On 27 complex rows, CoT AccCov 96.3% vs direct 81.5%. Moderate subgroup (n=3) tied at 66.7%. All 30 rows in this slice were flagged ambiguous; no non-ambiguous subgroup to compare.
+
+**Interpretation:** With fair parse rates, CoT outperforms direct prompting on AccCov (+13.3 pp) and supports the H5 hypothesis directionally. Caveats: n=30, class imbalance (26 Yes / 4 No), and No-class metrics are not statistically reliable at n=4. Full-scale run (`MAX_CASES=50`, `MAX_ROWS=200`) and balanced Yes/No sampling are next.
+
+### AI Interaction - CoT debugging suggestions (external review)
+
+*Task:* After our first OpenBioLLM smoke run (48170), we reviewed failing CoT outputs manually and collected external feedback on parse-rate collapse and Yes-bias on negated Chinese questions.
+
+*Tool:* Cursor (occasionally used to apply agreed code changes faster); external written review of failure logs
+
+*Prompt summary:* We did not outsource experiment design. We brought concrete failure modes from our own Condor logs (truncation before `<FINAL_DIAGNOSIS>`, prompt echo, negation errors on `是否未见…` questions) and asked whether specific mitigations — shorter slot-filling CoT format, two-stage XML closure, label anchoring — were worth trying before scaling up.
+
+*Output summary:* The review largely confirmed what we had already observed in 48170: open-ended numbered CoT at 768 tokens was unreliable on 4-bit 8B models, and parsed-only accuracy was misleading when CoT parse rate was 63%. It suggested concrete parameter and prompt changes we had not yet tested (flat OBSERVATION/RELEVANCE/CONCLUSION schema, `max_new_tokens=300`, two-stage fallback, stronger negation examples).
+
+*Accepted / rejected / modified:* **We** decided to adopt slot-filling CoT, coverage-penalized accuracy, two-stage fallback, and Qwen as primary model — Qwen was already planned in KW21; 48170 gave us empirical reason to prioritize it over OpenBioLLM for this dataset. **We** rejected one-shot clinical exemplars in prompts after our own earlier run showed verbatim copying. **We** simplified the original Gemini four-stage template ourselves based on log inspection, not by accepting the review wholesale.
+
+*Reasoning:* AI tooling mainly speeded up implementing changes we had already decided to try after reading job outputs. Final validation came from our Qwen re-run (48172), which we interpreted ourselves.
+
+*Paper implication:* We document prompt iterations as team design decisions validated on KneeCoT smoke tests, with OpenBioLLM and Qwen compared empirically. AI assistance is noted only where it helped draft or refactor code after decisions were made.
