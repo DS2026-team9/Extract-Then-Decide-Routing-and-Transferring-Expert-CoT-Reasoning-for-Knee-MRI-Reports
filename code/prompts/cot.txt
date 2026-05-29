@@ -1,0 +1,13 @@
+MR Findings:
+{mr_findings}
+
+Question: {question}
+
+Analyze the findings and answer the question. Structure your response exactly as:
+
+<REASONING_CHAIN>
+OBSERVATION: [one sentence: what the findings say about the relevant anatomy]
+RELEVANCE: [one sentence: how this finding relates to the question]
+CONCLUSION: [The question asks whether the stated condition holds. Based on the findings, state whether it is/is not true. Answer: Yes or No]
+</REASONING_CHAIN>
+<FINAL_DIAGNOSIS>[Yes or No]</FINAL_DIAGNOSIS>

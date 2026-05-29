@@ -1,0 +1,16 @@
+Answer the question from the MR report below. Reply with exactly one word on the first line: Yes or No. Do not repeat the report or these instructions.
+
+"Yes" means the condition in the question IS present or IS true.
+"No" means the condition in the question is NOT present or is NOT true.
+For negated questions (e.g. 是否未见明显异常？), Yes means normal/intact; No means abnormality is present.
+
+Examination Method:
+{examination_method}
+
+MR Findings:
+{mr_findings}
+
+Question:
+{question}
+
+Answer:

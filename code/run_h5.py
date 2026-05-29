@@ -1,0 +1,79 @@
+#!/usr/bin/env python3
+"""Run H5 inference for direct or CoT prompting."""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+
+from code.lib.config import DEFAULT_MODEL, DEFAULT_PROCESSED_DIR, DEFAULT_RESULTS_DIR
+from code.lib.data_loader import load_rows_jsonl
+from code.lib.run_utils import default_run_id
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Run H5 inference (direct or cot).")
+    parser.add_argument("--prompt-type", choices=["direct", "cot"], required=True)
+    parser.add_argument(
+        "--input-jsonl",
+        type=Path,
+        default=DEFAULT_PROCESSED_DIR / "h5_test_yesno.jsonl",
+    )
+    parser.add_argument("--output", type=Path, default=None)
+    parser.add_argument("--run-id", default=None)
+    parser.add_argument("--model", default=DEFAULT_MODEL)
+    parser.add_argument("--max-rows", type=int, default=None)
+    parser.add_argument("--max-new-tokens", type=int, default=None)
+    parser.add_argument("--temperature", type=float, default=0.0)
+    parser.add_argument("--top-p", type=float, default=1.0)
+    parser.add_argument("--no-4bit", action="store_true")
+    parser.add_argument("--skip-existing", action="store_true")
+    return parser.parse_args()
+
+
+def main(args: argparse.Namespace | None = None) -> None:
+    from code.lib.inference import run_inference, save_predictions
+
+    args = args or parse_args()
+    run_id = args.run_id or default_run_id()
+    output = args.output or DEFAULT_RESULTS_DIR / run_id / f"predictions_{args.prompt_type}.jsonl"
+
+    if args.skip_existing and output.is_file():
+        print(f"Skipping existing predictions: {output}")
+        return
+
+    if not args.input_jsonl.is_file():
+        raise FileNotFoundError(
+            f"Input JSONL not found: {args.input_jsonl}\n"
+            "Run: python3 -m code.prepare_data --data-dir data/kneecot"
+        )
+
+    rows = load_rows_jsonl(args.input_jsonl)
+    predictions = run_inference(
+        rows,
+        prompt_type=args.prompt_type,
+        model_name=args.model,
+        load_in_4bit=not args.no_4bit,
+        max_new_tokens=args.max_new_tokens,
+        temperature=args.temperature,
+        top_p=args.top_p,
+        limit=args.max_rows,
+    )
+    save_predictions(predictions, output)
+
+    metadata = {
+        "run_id": run_id,
+        "prompt_type": args.prompt_type,
+        "model": args.model,
+        "input_jsonl": str(args.input_jsonl),
+        "output": str(output),
+        "n_predictions": len(predictions),
+    }
+    metadata_path = output.parent / f"metadata_{args.prompt_type}.json"
+    metadata_path.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
+    print(f"Saved {len(predictions)} predictions to {output}")
+
+
+if __name__ == "__main__":
+    main(parse_args())

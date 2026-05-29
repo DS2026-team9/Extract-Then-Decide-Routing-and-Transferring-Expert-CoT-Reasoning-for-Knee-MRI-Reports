@@ -1,0 +1,109 @@
+"""Extract structured predictions from model outputs."""
+
+from __future__ import annotations
+
+import re
+
+from code.lib.data_loader import parse_yes_no
+
+REASONING_PATTERN = re.compile(
+    r"<REASONING_CHAIN>(.*?)</REASONING_CHAIN>",
+    re.IGNORECASE | re.DOTALL,
+)
+FINAL_DIAGNOSIS_PATTERN = re.compile(
+    r"<FINAL_DIAGNOSIS>\s*(.*?)(?:</FINAL_DIAGNOSIS>|$)",
+    re.IGNORECASE | re.DOTALL,
+)
+YES_NO_PATTERN = re.compile(r"\b(yes|no)\b", re.IGNORECASE)
+
+_ECHO_PREFIXES = (
+    "Case ID:",
+    "Examination Method:",
+    "Examination:",
+    "MR Findings:",
+    "Findings:",
+    "Question:",
+    "Report [",
+    "You are a biomedical",
+    "You are an expert",
+    "Answer the question",
+    "Answer the clinical",
+)
+
+
+def extract_reasoning_chain(text: str) -> str | None:
+    match = REASONING_PATTERN.search(text)
+    if not match:
+        return None
+    body = match.group(1).strip()
+    return body or None
+
+
+def extract_final_diagnosis(text: str) -> str | None:
+    match = FINAL_DIAGNOSIS_PATTERN.search(text)
+    if not match:
+        return None
+    body = match.group(1).strip()
+    return body or None
+
+
+def normalize_model_output(text: str, *, assistant_prefill: str | None = None) -> str:
+    stripped = text.strip()
+
+    # If the model echoed the prompt before the XML, cut to the first tag.
+    for marker in ("<REASONING_CHAIN>", "<reasoning_chain>", "<FINAL_DIAGNOSIS>", "<final_diagnosis>"):
+        idx = stripped.find(marker)
+        if idx > 0 and any(stripped[:idx].lstrip().startswith(p) for p in _ECHO_PREFIXES):
+            stripped = stripped[idx:].strip()
+            break
+
+    # Keep the prefilled opening tag so <REASONING_CHAIN> extraction works downstream.
+    if assistant_prefill and not stripped.upper().startswith(
+        ("<REASONING_CHAIN", assistant_prefill.upper())
+    ):
+        stripped = assistant_prefill + stripped
+
+    if any(stripped.startswith(prefix) for prefix in _ECHO_PREFIXES):
+        for marker in ("<REASONING_CHAIN>", "<FINAL_DIAGNOSIS>"):
+            idx = stripped.find(marker)
+            if idx >= 0:
+                return stripped[idx:].strip()
+        return ""
+
+    return stripped
+
+
+def extract_yes_no(text: str, *, prompt_type: str) -> str | None:
+    normalized = normalize_model_output(text)
+    if not normalized:
+        return None
+
+    if prompt_type == "cot":
+        final = extract_final_diagnosis(normalized)
+        if final:
+            parsed = _yes_no_from_span(final)
+            if parsed:
+                return parsed
+
+        reasoning = extract_reasoning_chain(normalized)
+        if reasoning:
+            parsed = _yes_no_from_span(reasoning)
+            if parsed:
+                return parsed
+
+        if "<FINAL_DIAGNOSIS>" in normalized.upper() or "<REASONING_CHAIN>" in normalized.upper():
+            return _yes_no_from_span(normalized)
+        return None
+
+    return _yes_no_from_span(normalized)
+
+
+def _yes_no_from_span(text: str) -> str | None:
+    parsed = parse_yes_no(text)
+    if parsed:
+        return parsed
+
+    match = YES_NO_PATTERN.search(text)
+    if match:
+        return match.group(1).capitalize()
+    return None

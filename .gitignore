@@ -1,20 +1,61 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Secrets & local env
+.env
+.env.local
+
+# Hugging Face cache (under data/ or home)
+.cache/
+
+# Dataset & processed rows (download locally — see data/README.md)
 data/*
 !data/README.md
 !data/.gitkeep
+!data/processed/
+data/processed/*
+!data/processed/.gitkeep
 
+# H5 run outputs & Condor logs
+results/**/*
+!results/.gitkeep
+!results/h5/
+results/h5/*
+!results/h5/.gitkeep
+
+logs/*
+!logs/.gitkeep
+
+# Model / imaging artifacts
 *.nii
 *.nii.gz
-*.json
-*.jsonl
-*.csv
 *.pt
 *.pth
 *.ckpt
 *.safetensors
 
-results/**/*.csv
-results/**/*.json
-experiments/**/checkpoints/
+# Tabular / run outputs
+*.jsonl
+*.csv
 
-__pycache__/
-.env
+# JSON case files — keep smoke-test fixture only
+*.json
+!code/tests/sample_case.json.example
+
+# HTCondor / batch job logs (if written outside logs/)
+*.log
+*.err
+*.out
+
+# IDE / editor
+.idea/
+.vscode/
+.cursor/
+*.swp
+*~

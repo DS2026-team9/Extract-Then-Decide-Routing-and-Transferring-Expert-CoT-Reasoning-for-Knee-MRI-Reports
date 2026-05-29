@@ -1,0 +1,36 @@
+{
+  "Examination Method": "Magnetic Resonance Imaging of Unilateral Knee Joint (Right Knee); MR Plain Scan",
+  "MR Findings": "Increased T2-weighted signal intensity of the anterior cruciate ligament; A small amount of fluid is present in the joint cavity.",
+  "Serial Number": "GJB0001137",
+  "Label": {
+    "Label": {
+      "Task Label": {
+        "Meniscus Injury": true,
+        "Ligament Injury": true,
+        "Osteochondral Lesion": false,
+        "Patellofemoral Joint Lesion": false,
+        "Joint Effusion": true,
+        "Cystic Lesion": false
+      }
+    }
+  },
+  "Q&A Data": {
+    "QA Pairs": [
+      {
+        "Question": "In this patient's knee MRI examination, is there increased T2-weighted signal intensity of the anterior cruciate ligament?",
+        "Answer": "Yes. Imaging shows increased T2-weighted signal intensity along the course of the anterior cruciate ligament.",
+        "Type": "yes_no"
+      },
+      {
+        "Question": "In this patient's knee MRI examination, is there an effusion sign in the joint cavity?",
+        "Answer": "Yes. Imaging shows a small amount of fluid in the joint cavity and joint capsule.",
+        "Type": "yes_no"
+      },
+      {
+        "Question": "In this patient's knee MRI examination, is the posterior cruciate ligament unremarkable?",
+        "Answer": "Yes. Imaging shows no obvious abnormalities in the morphology and signal of the posterior cruciate ligament, with intact continuity.",
+        "Type": "yes_no"
+      }
+    ]
+  }
+}

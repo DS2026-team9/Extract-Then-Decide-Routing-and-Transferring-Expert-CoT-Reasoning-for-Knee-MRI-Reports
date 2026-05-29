@@ -77,3 +77,69 @@ Observation, Causal Pathophysiological Synthesis, Differential Diagnosis & Exclu
 *Reasoning:* Using a structured, four-step medical workflow prevents the language model from jumping to superficial conclusions and minimizes clinical hallucinations. The inclusion of XML tags solves a major technical bottleneck for our group, allowing us to use a simple Python RegEx script to isolate and parse the final diagnostic labels without manual text screening.
 
 *Paper implication:* The Methodology section will detail the precise architecture of our H5 prompt template, explicitly citing how the MedCoT-RAG and X-Ray-CoT frameworks inspired our four-stage reasoning chain. The Evaluation section will describe the automated extraction pipeline utilizing RegEx parsing on the XML tags to calculate the baseline vs. CoT accuracy against the ground truth ⁠Task Label⁠ schema.
+
+
+## KW22 - [29.05.2026]
+
+### Decision: H5 end-to-end pipeline on HTCondor
+We implemented and deployed the full H5 pipeline on Saarland HPC (HTCondor + Docker PyTorch worker). The pipeline covers data preparation (`prepare_data.py`), direct and CoT inference (`run_h5.py`, `pipeline_h5.py`), and evaluation (`evaluate_h5.py`). KneeCoT JSON is loaded via a bilingual schema-aware data loader (Chinese keys such as `MR表现`, `问答数据`, `qa_pairs`). Smoke tests run on 5 cases / 30 yes-no rows (`MAX_CASES=5`, `MAX_ROWS=30`).
+
+Infrastructure fixes required along the way:
+- Pinned `transformers>=4.40,<5.0` (5.x broke `.bin` weight loading with torch 2.5 on the worker).
+- Fixed Condor install script to use the project venv explicitly (avoid permission errors on system Python).
+- Added a Llama-3 chat-template fallback because OpenBioLLM ships without `tokenizer.chat_template`.
+
+### Decision: First H5 smoke run with Llama3-OpenBioLLM-8B (job 48170)
+We ran the first end-to-end GPU job with **Llama3-OpenBioLLM-8B** (4-bit, greedy decoding) on 30 test rows. Results (`run_id: 20260529T000738Z`):
+
+| Prompt | Parse rate | Acc (parsed) | AccCov (coverage-penalized) |
+|--------|------------|--------------|-----------------------------|
+| direct | 86.7% (26/30) | 88.5% | 76.7% |
+| CoT    | 63.3% (19/30) | 68.4% | 43.3% |
+
+**Interpretation:** Parsed-only accuracy is misleading when parse rates differ. CoT looked worse mainly because 11/30 outputs never closed `<FINAL_DIAGNOSIS>`. Direct prompting showed strong Yes-bias (all 26 parsed predictions were Yes; No recall 0% at n=4). CoT produced more case-specific reasoning when it parsed, but formatting reliability was the bottleneck.
+
+We therefore adopted **coverage-penalized accuracy (AccCov)** as the primary metric: unparsed rows count as incorrect over all gold-labeled rows. Head-to-head accuracy on rows where both prompts parse will be reported separately in the write-up.
+
+### Decision: CoT prompt redesign — slot-filling instead of free generation
+Iterative debugging revealed three failure modes with the original four-stage numbered CoT template:
+1. **Prompt echo** — model regurgitated system persona or case metadata before XML.
+2. **Truncation** — assistant prefill into a numbered list consumed `max_new_tokens=768` before `</REASONING_CHAIN>` / `<FINAL_DIAGNOSIS>`.
+3. **Clinical rambling** — outputs drifted into "Treatment Plan / References" sections.
+
+**Changes made:**
+- Replaced the four-step numbered list with a **flat 3-line schema** inside the user turn: `OBSERVATION / RELEVANCE / CONCLUSION` within `<REASONING_CHAIN>`.
+- **Removed assistant prefill** (no injected `<REASONING_CHAIN>\n1. Anatomical Observations:` prefix).
+- Shortened generation budget: `max_new_tokens=300` for CoT (down from 768), `repetition_penalty=1.15`, and stop strings on `</FINAL_DIAGNOSIS>`, "Treatment", "References", "Note:".
+- Split system vs. user messages; system prompt now forbids treatment advice and mandates exact `Yes`/`No` inside `<FINAL_DIAGNOSIS>`.
+
+**Reasoning:** An 8B model at 4-bit cannot reliably do medical reasoning, self-termination, and open-ended XML formatting at once. Slot-filling constrains output to ~150–200 tokens and makes parse success much more likely without sacrificing the reasoning structure needed for H5.
+
+### Decision: Yes/No label anchoring for negated Chinese questions
+KneeCoT questions use negated Chinese phrasing (e.g. `是否未见明显异常？`), where "Yes" means *normal / no abnormality seen* — a double-negation trap for primarily English-trained models.
+
+**Changes made:**
+- Added explicit label definitions to both `cot_system.txt` and `direct.txt`: Yes = condition in question IS true; No = NOT true.
+- Added a schematic negation example (no copyable clinical case): `是否未见明显异常？ → Yes if normal, No if abnormality present`.
+- Extended `CONCLUSION` line to force the model to restate what the question asks before committing to Yes/No.
+
+**Reasoning:** This is the cheapest anti-bias intervention at 8B scale and directly addresses the Yes-default we observed in direct prompting.
+
+### Decision: Two-stage CoT fallback for incomplete XML
+To recover parse rate without changing reasoning quality, we implemented a **two-stage CoT generator** in `inference.py`:
+- **Stage 1:** normal CoT generation (up to 300 tokens).
+- **Stage 2:** if Stage 1 yields no parseable Yes/No, append `</REASONING_CHAIN>\n<FINAL_DIAGNOSIS>` and generate ~8 tokens (just "Yes"/"No" + tag close).
+
+Each prediction records `cot_generation_mode` (`single_pass` or `two_stage`) for transparency in the results table and report.
+
+**Reasoning:** Stage 2 costs negligible extra compute on P100 but should raise CoT parse rate from ~63% toward 90%+ while preserving the reasoning chain for regex extraction and qualitative review.
+
+### Decision: Switch primary H5 model to Qwen2.5-7B-Instruct
+Based on smoke-run analysis and external review, we switched the default model from **Llama3-OpenBioLLM-8B** to **Qwen/Qwen2.5-7B-Instruct** (OpenBioLLM retained as optional baseline in config).
+
+**Why:**
+1. **Native Chinese + English** — better handling of negated Chinese VQA questions without double-negation confusion.
+2. **Stronger structured/XML output** at similar parameter count; ships with a proper `chat_template` (removes Llama-3 manual fallback as a failure source).
+3. **Aligns with KW21 plan** — Qwen was already chosen as a general-purpose baseline to separate domain pre-training effects from CoT prompting effects.
+
+A re-run with Qwen + the revised prompts is pending (install job 48172 submitted). Full-scale run remains `MAX_CASES=50`, `MAX_ROWS=200`.
