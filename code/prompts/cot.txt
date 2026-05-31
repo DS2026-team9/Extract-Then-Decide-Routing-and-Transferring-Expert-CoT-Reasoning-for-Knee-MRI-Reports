@@ -1,13 +1,29 @@
 MR Findings:
 {mr_findings}
 
-Question: {question}
+{question_block}
 
-Analyze the findings and answer the question. Structure your response exactly as:
+Analyze the findings and answer the ORIGINAL question. Structure your response exactly as:
 
 <REASONING_CHAIN>
-OBSERVATION: [one sentence: what the findings say about the relevant anatomy]
-RELEVANCE: [one sentence: how this finding relates to the question]
-CONCLUSION: [The question asks whether the stated condition holds. Based on the findings, state whether it is/is not true. Answer: Yes or No]
+TARGET_FINDING: [anatomy or finding the question asks about]
+ORIGINAL_QUESTION_TYPE: [pathology_exists | normality_confirmed | absence_confirmed | morphology_normal | morphology_abnormal | unclear]
+QUESTION_SUBTYPE: [general_presence | threshold_condition | grade_condition | continuity_condition | surface_reach_or_extension | severe_diagnosis | normality_condition]
+QUESTION_CONDITION: [the exact condition the question asks about — not a weaker related finding]
+REPORT_EVIDENCE: [one sentence quoting or paraphrasing the relevant report text]
+EVIDENCE_STRENGTH: [explicit_positive | explicit_negative | partial_or_indirect | absent | unclear]
+MEDICAL_STATUS: [normal | abnormal | not_mentioned | unclear]
+ANSWER_RULE: [briefly state which answer rule applies to the ORIGINAL question]
+QUESTION_ANSWER_TO_ORIGINAL_QUESTION: [Yes | No]
 </REASONING_CHAIN>
-<FINAL_DIAGNOSIS>[Yes or No]</FINAL_DIAGNOSIS>
+<ANSWER_CHECK>
+ORIGINAL_QUESTION_ANSWERED: Yes
+CONSISTENT_WITH_RULE: Yes
+</ANSWER_CHECK>
+<FINAL_DIAGNOSIS>[Yes | No]</FINAL_DIAGNOSIS>
+
+Rules:
+- QUESTION_ANSWER_TO_ORIGINAL_QUESTION and FINAL_DIAGNOSIS must both answer the ORIGINAL question.
+- For pathology-existence: Yes only if the full QUESTION_CONDITION is explicitly supported (EVIDENCE_STRENGTH=explicit_positive).
+- Partial or indirect evidence is not enough for Yes on threshold, grade, surface-reach, or severe-diagnosis questions.
+- If a normalized medical question is shown, use it only for reasoning.

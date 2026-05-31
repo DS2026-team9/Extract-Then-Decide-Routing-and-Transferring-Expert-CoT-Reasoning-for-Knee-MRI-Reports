@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from typing import Any
 
 from code.lib.data_loader import parse_yes_no
 
@@ -11,9 +12,10 @@ REASONING_PATTERN = re.compile(
     re.IGNORECASE | re.DOTALL,
 )
 FINAL_DIAGNOSIS_PATTERN = re.compile(
-    r"<FINAL_DIAGNOSIS>\s*(.*?)(?:</FINAL_DIAGNOSIS>|$)",
+    r"<\s*FINAL[\s_]?DIAGNOSIS\s*>\s*(.*?)(?:<\s*/\s*FINAL[\s_]?DIAGNOSIS\s*>|$)",
     re.IGNORECASE | re.DOTALL,
 )
+FINAL_DIAGNOSIS_SPLIT = re.compile(r"<\s*FINAL[\s_]?DIAGNOSIS", re.IGNORECASE)
 YES_NO_PATTERN = re.compile(r"\b(yes|no)\b", re.IGNORECASE)
 
 _ECHO_PREFIXES = (
@@ -33,17 +35,26 @@ _ECHO_PREFIXES = (
 
 def extract_reasoning_chain(text: str) -> str | None:
     match = REASONING_PATTERN.search(text)
-    if not match:
-        return None
-    body = match.group(1).strip()
-    return body or None
+    if match:
+        body = match.group(1).strip()
+        if body:
+            return body
+
+    # Models often omit <REASONING_CHAIN> but still emit OBSERVATION/RELEVANCE/CONCLUSION.
+    parts = FINAL_DIAGNOSIS_SPLIT.split(text, maxsplit=1)
+    if len(parts) > 1:
+        body = parts[0].strip()
+        body = re.sub(r"</REASONING_CHAIN>\s*$", "", body, flags=re.IGNORECASE).strip()
+        if "OBSERVATION:" in body.upper() or body.upper().startswith("OBSERVATION:"):
+            return body or None
+    return None
 
 
 def extract_final_diagnosis(text: str) -> str | None:
-    match = FINAL_DIAGNOSIS_PATTERN.search(text)
-    if not match:
+    matches = list(FINAL_DIAGNOSIS_PATTERN.finditer(text))
+    if not matches:
         return None
-    body = match.group(1).strip()
+    body = matches[-1].group(1).strip()
     return body or None
 
 
@@ -51,7 +62,13 @@ def normalize_model_output(text: str, *, assistant_prefill: str | None = None) -
     stripped = text.strip()
 
     # If the model echoed the prompt before the XML, cut to the first tag.
-    for marker in ("<REASONING_CHAIN>", "<reasoning_chain>", "<FINAL_DIAGNOSIS>", "<final_diagnosis>"):
+    for marker in (
+        "<REASONING_CHAIN>",
+        "<reasoning_chain>",
+        "<FINAL_DIAGNOSIS>",
+        "<final_diagnosis>",
+        "<FINAL DIAGNOSIS>",
+    ):
         idx = stripped.find(marker)
         if idx > 0 and any(stripped[:idx].lstrip().startswith(p) for p in _ECHO_PREFIXES):
             stripped = stripped[idx:].strip()
@@ -64,13 +81,28 @@ def normalize_model_output(text: str, *, assistant_prefill: str | None = None) -
         stripped = assistant_prefill + stripped
 
     if any(stripped.startswith(prefix) for prefix in _ECHO_PREFIXES):
-        for marker in ("<REASONING_CHAIN>", "<FINAL_DIAGNOSIS>"):
+        for marker in ("<REASONING_CHAIN>", "<FINAL_DIAGNOSIS>", "<FINAL DIAGNOSIS>", "OBSERVATION:"):
             idx = stripped.find(marker)
             if idx >= 0:
                 return stripped[idx:].strip()
         return ""
 
     return stripped
+
+
+def resolve_reasoning_text(record: dict[str, Any] | str) -> str | None:
+    """Return best-effort reasoning text from a prediction row or raw string."""
+    if isinstance(record, str):
+        return extract_reasoning_chain(normalize_model_output(record))
+
+    existing = record.get("reasoning_chain")
+    if isinstance(existing, str) and existing.strip():
+        return existing.strip()
+
+    raw = record.get("raw_output")
+    if isinstance(raw, str) and raw.strip():
+        return extract_reasoning_chain(normalize_model_output(raw))
+    return None
 
 
 def extract_yes_no(text: str, *, prompt_type: str) -> str | None:
@@ -91,7 +123,7 @@ def extract_yes_no(text: str, *, prompt_type: str) -> str | None:
             if parsed:
                 return parsed
 
-        if "<FINAL_DIAGNOSIS>" in normalized.upper() or "<REASONING_CHAIN>" in normalized.upper():
+        if re.search(r"FINAL[\s_]?DIAGNOSIS", normalized, re.I) or "<REASONING_CHAIN>" in normalized.upper():
             return _yes_no_from_span(normalized)
         return None
 

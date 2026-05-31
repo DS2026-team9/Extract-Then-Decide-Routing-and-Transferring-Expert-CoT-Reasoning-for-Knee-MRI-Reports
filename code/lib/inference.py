@@ -7,6 +7,9 @@ from typing import Any
 
 from code.lib.config import (
     COT_ASSISTANT_PREFILL,
+    COT_CONSISTENCY_REPAIR,
+    COT_POLARITY_REPAIR,
+    COT_PREFER_ORIGINAL_ANSWER_FIELD,
     COT_REPETITION_PENALTY,
     COT_STOP_STRINGS,
     DEFAULT_MODEL,
@@ -15,14 +18,26 @@ from code.lib.config import (
     MAX_NEW_TOKENS_DIRECT,
 )
 from code.lib.data_loader import VQARow
+from code.lib.negation import align_pred_with_finding_status, invert_yes_no, model_question_for_prompt
+from code.lib.polarity import (
+    apply_evidence_threshold_repair,
+    classify_question_type,
+    classify_question_subtype,
+    expected_yes_no,
+    extract_structured_cot_fields,
+    repair_from_structured_fields,
+    should_route_to_direct,
+)
 from code.lib.parsing import (
     extract_final_diagnosis,
     extract_reasoning_chain,
     extract_yes_no,
     normalize_model_output,
+    resolve_reasoning_text,
 )
 from code.lib.predictions_io import save_predictions
 from code.lib.prompts import load_prompt_template, render_prompt
+from code.lib.reasoning_quality import reason_answer_contradiction
 from code.lib.run_utils import default_run_id
 
 
@@ -250,6 +265,81 @@ def generate_cot_response(
     return normalize_model_output(full, assistant_prefill=COT_ASSISTANT_PREFILL or None), "two_stage"
 
 
+def _finalize_prediction(
+    *,
+    question: str,
+    model_question: str,
+    raw_output: str,
+    prompt_type: str,
+    question_reframed: bool,
+) -> tuple[str | None, str | None]:
+    """Map model output to gold-aligned Yes/No; polarity repair for structured CoT."""
+    repair: str | None = None
+    fields = extract_structured_cot_fields(raw_output) if prompt_type == "cot" else {}
+    model_pred = extract_yes_no(raw_output, prompt_type=prompt_type)
+
+    if prompt_type == "cot" and COT_PREFER_ORIGINAL_ANSWER_FIELD:
+        original_answer = fields.get("QUESTION_ANSWER_TO_ORIGINAL_QUESTION")
+        if original_answer in {"Yes", "No"}:
+            model_pred = original_answer
+            repair = "original_answer_field"
+            thresholded, threshold_tag = apply_evidence_threshold_repair(question, model_pred, fields)
+            if threshold_tag:
+                return thresholded, threshold_tag
+            if COT_POLARITY_REPAIR:
+                q_type = fields.get("QUESTION_TYPE") or classify_question_type(question)
+                subtype = fields.get("QUESTION_SUBTYPE") or classify_question_subtype(question)
+                med = fields.get("MEDICAL_STATUS", "")
+                strength = fields.get("EVIDENCE_STRENGTH", "")
+                expected = (
+                    expected_yes_no(
+                        q_type,
+                        med,
+                        evidence_strength=strength or None,
+                        question_subtype=subtype,
+                        question=question,
+                    )
+                    if med
+                    else None
+                )
+                if expected and expected != model_pred:
+                    model_pred = expected
+                    repair = "structured_field_repair"
+            return model_pred, repair
+
+    if prompt_type == "cot" and COT_CONSISTENCY_REPAIR and model_pred:
+        check_question = model_question if question_reframed else question
+        stub = {"question": check_question, "raw_output": raw_output}
+        reasoning = resolve_reasoning_text(stub)
+        if reasoning and reason_answer_contradiction(check_question, reasoning, model_pred):
+            flipped = invert_yes_no(model_pred)
+            if flipped:
+                model_pred = flipped
+                repair = "consistency_repair"
+
+    if prompt_type == "cot" and model_pred and question_reframed:
+        aligned = align_pred_with_finding_status(model_pred, raw_output)
+        if aligned != model_pred:
+            model_pred = aligned
+            repair = repair or "finding_status_repair"
+
+    if question_reframed and model_pred:
+        model_pred = invert_yes_no(model_pred)
+
+    if prompt_type == "cot" and COT_POLARITY_REPAIR and model_pred:
+        repaired, tag = repair_from_structured_fields(
+            question=question,
+            model_pred=model_pred,
+            raw_output=raw_output,
+            question_reframed=question_reframed,
+        )
+        if tag and repaired:
+            model_pred = repaired
+            repair = repair or tag
+
+    return model_pred, repair
+
+
 def run_inference(
     rows: list[VQARow],
     *,
@@ -261,11 +351,13 @@ def run_inference(
     temperature: float = 0.0,
     top_p: float = 1.0,
     limit: int | None = None,
+    routing: str | None = None,
 ) -> list[dict[str, Any]]:
-    template = load_prompt_template(prompt_type)
-    system_prompt = load_prompt_template("cot_system").strip() if prompt_type == "cot" else None
+    template_direct = load_prompt_template("direct")
+    template_cot = load_prompt_template("cot")
+    system_prompt = load_prompt_template("cot_system").strip()
     if max_new_tokens is None:
-        max_new_tokens = MAX_NEW_TOKENS_COT if prompt_type == "cot" else MAX_NEW_TOKENS_DIRECT
+        max_new_tokens = MAX_NEW_TOKENS_COT if prompt_type in {"cot", "hybrid"} else MAX_NEW_TOKENS_DIRECT
 
     torch, model, tokenizer = _build_model_and_tokenizer(
         model_name,
@@ -279,23 +371,53 @@ def run_inference(
     predictions: list[dict[str, Any]] = []
 
     for row in tqdm(selected, desc=f"H5 inference ({prompt_type})"):
-        prompt = render_prompt(
-            template,
-            serial_number=row.case_id,
-            examination_method=row.examination_method,
-            mr_findings=row.mr_findings,
-            question=row.question,
+        model_question, question_reframed, question_block, original_question = model_question_for_prompt(
+            row.question
         )
 
+        if prompt_type == "hybrid" or routing == "hybrid":
+            effective_type = "direct" if should_route_to_direct(row.question) else "cot"
+        else:
+            effective_type = prompt_type
+
+        template = template_direct if effective_type == "direct" else template_cot
+
+        if effective_type == "direct":
+            negation_note = ""
+            if question_reframed:
+                negation_note = (
+                    "Note: The question below is phrased in standard form (asking whether a finding IS present). "
+                    "Answer Yes if the condition IS present in the MR findings; No if it is NOT present.\n\n"
+                )
+            prompt = render_prompt(
+                template,
+                serial_number=row.case_id,
+                examination_method=row.examination_method,
+                mr_findings=row.mr_findings,
+                question=model_question,
+                negation_note=negation_note,
+            )
+            token_limit = MAX_NEW_TOKENS_DIRECT
+        else:
+            prompt = render_prompt(
+                template,
+                serial_number=row.case_id,
+                examination_method=row.examination_method,
+                mr_findings=row.mr_findings,
+                question=original_question,
+                question_block=question_block,
+            )
+            token_limit = max_new_tokens
+
         cot_generation_mode = None
-        if prompt_type == "cot":
+        if effective_type == "cot":
             raw_output, cot_generation_mode = generate_cot_response(
                 torch,
                 model,
                 tokenizer,
                 prompt,
-                system_prompt=system_prompt or "",
-                max_new_tokens=max_new_tokens,
+                system_prompt=system_prompt,
+                max_new_tokens=token_limit,
                 temperature=temperature,
                 top_p=top_p,
             )
@@ -305,24 +427,45 @@ def run_inference(
                 model,
                 tokenizer,
                 prompt,
-                max_new_tokens=max_new_tokens,
+                max_new_tokens=token_limit,
                 temperature=temperature,
                 top_p=top_p,
                 repetition_penalty=COT_REPETITION_PENALTY,
             )
 
+        pred_yes_no, pred_repair = _finalize_prediction(
+            question=row.question,
+            model_question=model_question,
+            raw_output=raw_output,
+            prompt_type=effective_type,
+            question_reframed=question_reframed,
+        )
+
+        structured_fields = extract_structured_cot_fields(raw_output) if effective_type == "cot" else {}
+
         record: dict[str, Any] = {
             **asdict(row),
-            "prompt_type": prompt_type,
+            "prompt_type": prompt_type if prompt_type != "hybrid" else effective_type,
+            "routing_mode": prompt_type if prompt_type == "hybrid" else routing,
+            "routed_to": effective_type if prompt_type == "hybrid" or routing == "hybrid" else None,
+            "question_type_heuristic": classify_question_type(row.question),
+            "question_subtype_heuristic": classify_question_subtype(row.question),
             "model_name": model_name,
             "prompt": prompt,
+            "original_question": original_question,
+            "model_question": model_question,
+            "question_reframed": question_reframed,
             "raw_output": raw_output,
             "reasoning_chain": extract_reasoning_chain(raw_output),
             "final_diagnosis": extract_final_diagnosis(raw_output),
-            "pred_yes_no": extract_yes_no(raw_output, prompt_type=prompt_type),
+            "pred_yes_no": pred_yes_no,
         }
+        if structured_fields:
+            record["cot_structured_fields"] = structured_fields
         if cot_generation_mode:
             record["cot_generation_mode"] = cot_generation_mode
+        if pred_repair:
+            record["pred_repair"] = pred_repair
         predictions.append(record)
 
     return predictions

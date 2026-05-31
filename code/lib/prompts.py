@@ -17,10 +17,16 @@ def render_prompt(
     examination_method: str,
     mr_findings: str,
     question: str,
+    negation_note: str = "",
+    question_block: str | None = None,
 ) -> str:
+    if question_block is None:
+        question_block = f"{negation_note}Question: {question}" if negation_note else f"Question: {question}"
     return template.format(
         serial_number=serial_number,
         examination_method=examination_method,
         mr_findings=mr_findings,
         question=question,
+        negation_note=negation_note,
+        question_block=question_block,
     )

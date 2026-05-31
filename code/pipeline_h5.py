@@ -110,6 +110,10 @@ def main() -> None:
             str(cot_path),
             "--output-json",
             str(eval_path),
+            "--data-dir",
+            str(args.data_dir),
+            "--split",
+            args.split,
         ]
     )
 

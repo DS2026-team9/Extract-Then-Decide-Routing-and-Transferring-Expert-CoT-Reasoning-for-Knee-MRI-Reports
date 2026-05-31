@@ -209,6 +209,26 @@ def load_rows_jsonl(path: Path) -> list[VQARow]:
     return rows
 
 
+def load_case_cot_references(
+    data_dir: Path,
+    *,
+    split: str = "test",
+) -> dict[str, tuple[str, str]]:
+    """Load case-level KneeCoT reference CoT_1 / CoT_2 annotations keyed by case ID."""
+    references: dict[str, tuple[str, str]] = {}
+    for json_path in _iter_json_files(data_dir, split):
+        case = _load_case(json_path)
+        cid = _case_id(case, json_path)
+        qa_root = _first_value(case, "Q&A Data", "问答数据")
+        if not isinstance(qa_root, dict):
+            continue
+        cot_1 = str(_first_value(qa_root, "CoT_1", "cot_1") or "").strip()
+        cot_2 = str(_first_value(qa_root, "CoT_2", "cot_2") or "").strip()
+        if cot_1 or cot_2:
+            references[cid] = (cot_1, cot_2)
+    return references
+
+
 def complexity_group(score: int) -> str:
     if score <= 1:
         return "simple"

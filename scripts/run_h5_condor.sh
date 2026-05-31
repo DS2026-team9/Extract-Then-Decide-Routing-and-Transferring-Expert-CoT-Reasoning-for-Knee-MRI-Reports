@@ -16,6 +16,9 @@ fi
 
 MAX_CASES="${MAX_CASES:-50}"
 MAX_ROWS="${MAX_ROWS:-200}"
+RUN_ID="${RUN_ID:-}"
+SKIP_PREPARE="${SKIP_PREPARE:-0}"
+SKIP_INFERENCE="${SKIP_INFERENCE:-0}"
 
 cd "$REPO_ROOT"
 mkdir -p logs
@@ -57,8 +60,17 @@ echo "=== H5 pipeline on $(hostname) at $(date -Is) ==="
 echo "Using Python: $PYTHON"
 "$PYTHON" -c "import torch, transformers; print('torch', torch.__version__, 'cuda', torch.cuda.is_available()); print('transformers', transformers.__version__)"
 
-"$PYTHON" -m code.pipeline_h5 \
-  --max-cases "$MAX_CASES" \
-  --max-rows "$MAX_ROWS"
+PIPELINE_ARGS=(--max-cases "$MAX_CASES" --max-rows "$MAX_ROWS")
+if [[ "$SKIP_PREPARE" == "1" ]]; then
+  PIPELINE_ARGS+=(--skip-prepare)
+fi
+if [[ "$SKIP_INFERENCE" == "1" ]]; then
+  PIPELINE_ARGS+=(--skip-inference)
+fi
+if [[ -n "$RUN_ID" ]]; then
+  PIPELINE_ARGS+=(--run-id "$RUN_ID")
+fi
+
+"$PYTHON" -m code.pipeline_h5 "${PIPELINE_ARGS[@]}"
 
 echo "Done. See results/h5/"

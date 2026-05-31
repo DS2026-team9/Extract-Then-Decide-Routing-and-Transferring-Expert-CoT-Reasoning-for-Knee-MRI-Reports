@@ -14,7 +14,7 @@ from code.lib.run_utils import default_run_id
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Run H5 inference (direct or cot).")
-    parser.add_argument("--prompt-type", choices=["direct", "cot"], required=True)
+    parser.add_argument("--prompt-type", choices=["direct", "cot", "hybrid"], required=True)
     parser.add_argument(
         "--input-jsonl",
         type=Path,

@@ -84,6 +84,13 @@ bash scripts/download_kneecot.sh
 condor_submit scripts/run_h5.sub
 # Smoke test override:
 # condor_submit scripts/run_h5.sub -a 'environment = "MAX_CASES=5 MAX_ROWS=30"'
+# Medium run:
+# condor_submit scripts/run_h5.sub -a 'environment = "MAX_CASES=200 MAX_ROWS=2744"'
+
+# 4) Re-evaluate existing predictions only (CPU, no GPU — e.g. after metric updates)
+# condor_submit scripts/evaluate_h5.sub -a 'environment = "RUN_ID=20260529T003512Z"'
+# Or skip inference and re-evaluate via pipeline:
+# condor_submit scripts/run_h5.sub -a 'environment = "SKIP_PREPARE=1 SKIP_INFERENCE=1 RUN_ID=20260529T003512Z"'
 ```
 
 Results land under `results/h5/<run_id>/`. Logs under `logs/h5_pipeline.*`.

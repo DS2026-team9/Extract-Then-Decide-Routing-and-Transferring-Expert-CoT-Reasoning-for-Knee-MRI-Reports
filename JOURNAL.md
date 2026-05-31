@@ -177,3 +177,158 @@ We re-ran the smoke test with **Qwen/Qwen2.5-7B-Instruct** (4-bit, greedy) and t
 *Reasoning:* AI tooling mainly speeded up implementing changes we had already decided to try after reading job outputs. Final validation came from our Qwen re-run (48172), which we interpreted ourselves.
 
 *Paper implication:* We document prompt iterations as team design decisions validated on KneeCoT smoke tests, with OpenBioLLM and Qwen compared empirically. AI assistance is noted only where it helped draft or refactor code after decisions were made.
+
+---
+
+### Work in progress: improving CoT accuracy (late KW22)
+After the first Qwen smoke run (48172, n=30), we scaled H5 inference and iterated on the pipeline. **CoT still does not consistently match or beat direct prompting at full test size** — this remains an active line of work. The sections below document what we changed, why, and what each run told us so far.
+
+---
+
+### Results: First full-scale run exposed negation failure (jobs 48173 / 48185)
+We ran **2744 yes/no rows** with the flat OBSERVATION/RELEVANCE/CONCLUSION CoT schema (`run_id: 20260529T005628Z`, job 48185):
+
+| Prompt | n | AccCov | No F1 |
+|--------|---|--------|-------|
+| direct | 2744 | **85.1%** | 0.755 |
+| CoT    | 2744 | **61.0%** | 0.353 |
+
+**What we observed:** CoT often reasoned correctly (e.g. “ligament appears normal”) but answered the wrong Yes/No. On negated Chinese questions (~31% of rows), CoT accuracy was ~13% vs ~74% for direct.
+
+**Why this mattered:** The n=30 smoke test had suggested CoT was clearly better (+13 pp). At scale, the opposite was true (−24 pp). The failure was **label polarity / double-negation**, not XML parsing (parse rate was 100%).
+
+**Next step we took:** Build automatic question normalization instead of relying on prompt examples alone.
+
+---
+
+### What we added: question reframing and label inversion (`negation.py`)
+**What:** Deterministic pre/post-processing around inference.
+
+**Pre-processing — rephrase before the model sees the question:**
+- `是否未见` → `是否存在`
+- `是否正常` → `是否异常`
+- `是否光整` / `是否完整` / `是否连续` → corresponding abnormality/discontinuity form
+
+**Post-processing — map model output back to KneeCoT labels:**
+- Invert Yes/No when the question was reframed
+- Align prediction with `FINDING_STATUS` / `MEDICAL_STATUS` when structured fields contradict the final label
+- Fixed processing order: consistency repair → status alignment → inversion (avoids flipping a correct answer back to wrong)
+
+**Why:** KneeCoT uses inverted label semantics on many Chinese questions (Yes = normal). English-centric models treat “no abnormality seen” questions inconsistently. Reframing asks a simpler “does pathology exist?” form; inversion restores gold alignment.
+
+**Prompt change:** Show **original question + normalized question**; instruct the model that `FINAL_DIAGNOSIS` must answer the **original** question.
+
+**Code:** `code/lib/negation.py`, updates to `code/lib/inference.py`.
+
+---
+
+### What we added: reasoning quality metrics (`reasoning_quality.py`)
+**What:** Extra CoT evaluation beyond AccCov, integrated into `evaluate_h5.py`:
+
+| Metric | Purpose |
+|--------|---------|
+| Anatomical relevance | Does reasoning mention relevant anatomy? |
+| Reason–answer consistency | Does parsed conclusion match `pred_yes_no`? |
+| Contradiction rate | Reasoning text contradicts the final answer |
+| CoT similarity | Overlap with gold `CoT_1` / `CoT_2` in KneeCoT JSON |
+
+**Why:** AccCov alone does not show *why* CoT fails. These metrics separate “wrong answer with coherent reasoning” from parse errors. Planned for the paper either way (see KW21 M3CoTBench comparison).
+
+**Also added:** `scripts/evaluate_h5.sub` — re-run evaluation on saved predictions without GPU.
+
+---
+
+### What we added: structured polarity CoT schema (`polarity.py`, new prompts)
+**What we changed:** Replaced the flat OBSERVATION/RELEVANCE/CONCLUSION template with a **decision-normalization** schema:
+
+```text
+ORIGINAL_QUESTION_TYPE / REPORT_EVIDENCE / MEDICAL_STATUS
+ANSWER_RULE / QUESTION_ANSWER_TO_ORIGINAL_QUESTION
+<FINAL_DIAGNOSIS>
+```
+
+Question types: `pathology_exists`, `normality_confirmed`, `absence_confirmed`, `morphology_normal`, `morphology_abnormal`, `unclear`.
+
+**Post-processing rule engine** (`code/lib/polarity.py`):
+- Parse structured XML fields from CoT output
+- Apply answer table: question type + medical status → expected Yes/No
+- Prefer `QUESTION_ANSWER_TO_ORIGINAL_QUESTION` over raw `FINAL_DIAGNOSIS` when present
+
+**Why:** Error analysis on run 48254 showed the model often *understood* the finding but mapped it to the wrong label. Longer reasoning did not help; explicit question-type + status fields target the actual failure mode.
+
+**Result so far (48254 → 48258, same 200 rows):** CoT AccCov 84.0% → 87.5%; contradiction rate 23.5% → 3.5%; gap vs direct −4.5 pp → −1.0 pp. Improvement, but not enough at full scale yet.
+
+---
+
+### What we added: evidence threshold fields (latest schema iteration)
+**What we observed (48258, 200 rows):** Remaining CoT errors were mostly **false positives** — gold=No, pred=Yes — on questions like meniscus signal **reaching the articular surface**, grade III injury, or ACL continuity **clear**. The model answered Yes when the report only mentioned related but weaker findings.
+
+**What we added to the schema:**
+- `QUESTION_CONDITION` — the exact condition asked (not a weaker related finding)
+- `EVIDENCE_STRENGTH` — `explicit_positive | explicit_negative | partial_or_indirect | absent | unclear`
+- `QUESTION_SUBTYPE` — e.g. `threshold_condition`, `surface_reach_or_extension`, `continuity_condition`, `grade_condition`
+
+**Prompt rules added:** For pathology-existence, Yes only if the report **explicitly supports the full condition**. Partial or indirect evidence → No.
+
+**Post-processing added:** `apply_evidence_threshold_repair()` — flip Yes→No when evidence is partial/absent on threshold-type questions. Reclassify continuity/clear questions as `normality_confirmed` rather than pathology-existence.
+
+**Why:** CoT No F1 (~0.74–0.82) consistently lags direct (~0.82–0.87). Threshold over-calling is the main remaining pattern we are targeting.
+
+**Code:** extended `code/lib/polarity.py`, `cot.txt`, `cot_system.txt`.
+
+---
+
+### What we added: hybrid inference modes (experimental)
+**What:** Two optional systems in `code/lib/hybrid.py`:
+1. **Router** (`run_h5 --prompt-type hybrid`) — route simple pathology-existence questions to direct, polarity-sensitive questions to CoT
+2. **Disagreement resolver** — run both prompts once; on conflict, apply rule-based resolution (conservative: trust direct No unless CoT has `explicit_positive` evidence)
+
+**Why:** Direct is stronger on No-class specificity; CoT helps on negation/normality rows. We want to test whether combining both beats either alone — relevant if pure CoT never closes the gap.
+
+**Status:** Implemented and evaluable offline (`evaluate_h5 --resolve-disagreement`). Not yet our final H5 answer; still iterating on pure CoT first.
+
+---
+
+### Infrastructure note: Condor reads live code
+HTCondor jobs execute from `$HOME/ds2026-H5H6-ID9-team_9` (GPU home mount), not a frozen snapshot at submit time. Editing the repo while a job runs can mix code versions between direct and CoT subprocesses. We now avoid edits during active GPU jobs and note the `run_id` per job for reproducibility.
+
+---
+
+### Run log so far (Qwen2.5-7B-Instruct, 4-bit, greedy)
+
+| Job | run_id | n | Direct AccCov | CoT AccCov | Gap | Pipeline stage |
+|-----|--------|---|---------------|------------|-----|----------------|
+| 48185 | 20260529T005628Z | 2744 | 85.1% | 61.0% | −24.1 pp | Flat CoT, no reframe |
+| 48254 | 20260530T184352Z | 200 | 88.5% | 84.0% | −4.5 pp | Negation reframe |
+| 48258 | 20260530T205255Z | 200 | 88.5% | 87.5% | −1.0 pp | Polarity schema |
+| 48261 | 20260530T220011Z | 200 | 88.5% | **89.0%** | +0.5 pp | + evidence threshold |
+| 48263 | 20260530T221853Z | 2744 | **92.1%** | 88.6% | −3.5 pp | Latest schema at scale |
+
+**Note on 48261 vs 48263:** The first 200 rows are the same subset (CoT 89.0% on both). 48263 adds 2544 rows where direct (~92.4%) outperforms CoT (~88.5%). The 200-row smoke slice is **not representative** of full-test behaviour — we use it for fast iteration only.
+
+**48263 subgroups (current best full-scale reference):**
+
+| Subgroup | Direct | CoT |
+|----------|--------|-----|
+| simple (n=248) | 96.0% | 93.1% |
+| moderate (n=786) | 93.9% | 87.2% |
+| complex (n=1710) | 90.8% | 88.5% |
+
+CoT at scale: parse 100%, contradiction ~18%, avg ~41 tokens per chain.
+
+---
+
+### Current status and open work (H5 CoT)
+**Where we are:**
+- CoT recovered from 61% → **88.6%** AccCov at full scale after reframing + structured polarity + threshold fields
+- Direct remains ahead at **92.1%** on the same 2744 rows (−3.5 pp gap)
+- CoT beats direct on the 200-row smoke slice (+0.5 pp) but loses on the remaining rows
+
+**What we are still working on:**
+- Reducing false-positive pathology calls on threshold / surface-reach / grade questions (No F1 gap)
+- Full-scale evaluation of hybrid disagreement resolver
+- Optional selective self-consistency on direct vs CoT disagreement rows only (~15–20% of rows)
+- Updating paper draft once CoT iteration stabilises — no final H5 numbers locked yet
+
+**Files touched in this iteration:** `negation.py`, `polarity.py`, `hybrid.py`, `reasoning_quality.py`, `inference.py`, `evaluate_h5.py`, `cot.txt`, `cot_system.txt`, `run_h5.py`, Condor scripts.
+
