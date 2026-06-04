@@ -332,3 +332,10 @@ CoT at scale: parse 100%, contradiction ~18%, avg ~41 tokens per chain.
 
 **Files touched in this iteration:** `negation.py`, `polarity.py`, `hybrid.py`, `reasoning_quality.py`, `inference.py`, `evaluate_h5.py`, `cot.txt`, `cot_system.txt`, `run_h5.py`, Condor scripts.
 
+
+## KW23 – Paper Writing, Model Development section [04.06.2026]
+
+### Decision: Paper structure and section organization
+Reworked and confirmed subsection structure for the Model Development section. Individual subsections were - in line with expected WITS format and suggestions in Paper Session II - kept relatively short and focused on high-level model structure. Low-level implementation details were excluded in paper to avoid getting to verbose in explaining. 
+
+Pipeline figure was designed for inclusion in Model Development section to visualize the data and inference flow.
