@@ -318,24 +318,48 @@ CoT at scale: parse 100%, contradiction ~18%, avg ~41 tokens per chain.
 
 ---
 
-### Current status and open work (H5 CoT)
-**Where we are:**
-- CoT recovered from 61% → **88.6%** AccCov at full scale after reframing + structured polarity + threshold fields
-- Direct remains ahead at **92.1%** on the same 2744 rows (−3.5 pp gap)
-- CoT beats direct on the 200-row smoke slice (+0.5 pp) but loses on the remaining rows
+## KW23 - [05.06.2026]
 
-**What we are still working on:**
-- Reducing false-positive pathology calls on threshold / surface-reach / grade questions (No F1 gap)
-- Full-scale evaluation of hybrid disagreement resolver
-- Optional selective self-consistency on direct vs CoT disagreement rows only (~15–20% of rows)
-- Updating paper draft once CoT iteration stabilises — no final H5 numbers locked yet
+### Progress: Paper draft — model development section
+Last week we sat down and wrote the **model development** part of the paper. The main thing we wanted to get right was a clear picture of how data actually flows through the system — not just a list of scripts.
 
-**Files touched in this iteration:** `negation.py`, `polarity.py`, `hybrid.py`, `reasoning_quality.py`, `inference.py`, `evaluate_h5.py`, `cot.txt`, `cot_system.txt`, `run_h5.py`, Condor scripts.
+We added a **pipeline diagram** covering the full H5 path: KneeCoT JSON in, `prepare_data` to yes/no rows, then the two inference arms (direct vs CoT), parsing and post-processing, and finally `evaluate_h5` with AccCov plus the reasoning-quality metrics from KW22. The diagram also shows where negation reframing and the polarity rule engine sit relative to the model call, because that turned out to be easier to explain visually than in prose alone.
 
-
-## KW23 – Paper Writing, Model Development section [04.06.2026]
+The section text walks through model choice (Qwen2.5-7B-Instruct as primary, OpenBioLLM as optional baseline), 4-bit loading on HTCondor, and why we report coverage-penalized accuracy. We deliberately kept hybrid routing out of the main narrative for now — it is experimental and we had not settled CoT yet when we wrote the draft. Figures and exact wording still need a pass once we have stable full-scale numbers.
 
 ### Decision: Paper structure and section organization
-Reworked and confirmed subsection structure for the Model Development section. Individual subsections were - in line with expected WITS format and suggestions in Paper Session II - kept relatively short and focused on high-level model structure. Low-level implementation details were excluded in paper to avoid getting to verbose in explaining. 
+Reworked and confirmed subsection structure for the Model Development section. Individual subsections were — in line with expected WITS format and suggestions in Paper Session II — kept relatively short and focused on high-level model structure. Low-level implementation details were excluded in the paper to avoid getting too verbose. Pipeline figure was designed for inclusion in the Model Development section to visualize the data and inference flow.
 
-Pipeline figure was designed for inclusion in Model Development section to visualize the data and inference flow.
+---
+
+### Trial: Extract-then-decide CoT (replacing model-side Yes/No)
+After 48263 we went back through the head-to-head errors instead of tweaking prompts again. The pattern was pretty clear: on 2744 rows, direct beat CoT by 3.5 pp (92.1% vs 88.6% AccCov), and in **246 cases direct was right while CoT was wrong**. Most of those were false **No** on gold **Yes** — often negation or absence wording where the chain looked fine but `FINAL_DIAGNOSIS` or `QUESTION_ANSWER_TO_ORIGINAL_QUESTION` pointed the wrong way. Post-processing was fixing a lot overall, but we were still letting the model commit to Yes/No and then fighting it with rules.
+
+**What we are trying now:** split CoT into **extract** and **decide**.
+- The model only fills structured evidence fields (`MEDICAL_STATUS`, and for threshold questions `EVIDENCE_STRENGTH` / `QUESTION_SUBTYPE`). Prompts explicitly say *do not* output Yes/No or `FINAL_DIAGNOSIS`.
+- Python applies the same answer table as before (`expected_yes_no` in `polarity.py`) on the **original** question — no label inversion on the CoT path.
+- Three user templates by question type: `cot_pathology.txt`, `cot_negation.txt`, `cot_threshold.txt`; `select_cot_prompt_variant()` picks at inference time.
+- `finalize_cot_prediction()` replaces the old chain of original-answer-field trust + consistency repair + inversion for CoT. Direct prompting is unchanged.
+
+**Other code changes:** `COT_EXTRACT_THEN_DECIDE = True` in config; CoT generation drops the two-stage `FINAL_DIAGNOSIS` pass when extract mode is on (single pass, close `</REASONING_CHAIN>` if needed). Smoke tests updated and passing locally.
+
+**Why we think it is worth a full run:** 48263 showed CoT reasoning was often usable but the final label was not. This trial removes that step for CoT only, which matches the H5 hypothesis better — CoT should help on complex/negated cases because extraction is easier than polarity-safe answering, not because we override a bad Yes/No afterward.
+
+**GPU job:** Submitted as Condor job **48933** (`MAX_CASES=200`, `MAX_ROWS=2744`, same benchmark as 48263). First submit (48932) failed to match — we had added H200/Blackwell/A100 requirements and `request_cpus=8`, but our account is **teaching** and those nodes reject teaching jobs; thera slots only expose 7 CPUs anyway. Fixed `run_h5.sub` back to domain-only requirements and 4 CPUs; 48933 queued waiting for a free thera P100 slot (all eight were busy when we checked).
+
+**What we compare against:** 48263 remains the baseline for the old structured CoT with model-side `FINAL_DIAGNOSIS`. If extract-then-decide closes the gap on moderate/complex subgroups — especially No F1 on threshold and negation rows — we can lock H5 numbers for the paper; if not, hybrid resolver or a smaller self-consistency pass on disagreement rows is still on the table.
+
+---
+
+### Current status and open work (H5 CoT)
+**Baseline (48263, before this trial):** CoT 88.6% AccCov vs direct 92.1% on 2744 rows (−3.5 pp). CoT recovered from the early 61% collapse but still loses at scale despite beating direct on the 200-row smoke slice.
+
+**Now running:** extract-then-decide CoT, job **48933** — same 2744-row benchmark; results pending.
+
+**Paper:** Model development section and pipeline diagram drafted last week; update figures and final H5 table once 48933 finishes.
+
+**Still open if needed:** hybrid disagreement resolver; selective self-consistency on ~15–20% disagreement rows only.
+
+**Files (extract-then-decide trial):** `polarity.py`, `inference.py`, `config.py`, `cot_system.txt`, `cot_pathology.txt`, `cot_negation.txt`, `cot_threshold.txt`, `test_smoke.py`, `run_h5.sub`.
+
+---
