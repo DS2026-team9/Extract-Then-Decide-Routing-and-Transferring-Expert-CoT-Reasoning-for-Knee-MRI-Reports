@@ -1,0 +1,20 @@
+MR Findings:
+{mr_findings}
+
+{question_block}
+
+Extract evidence from the report for this pathology-existence question. Do NOT output Yes or No — only structured fields.
+
+<REASONING_CHAIN>
+TARGET_FINDING: [finding or anatomy asked about]
+ORIGINAL_QUESTION_TYPE: pathology_exists
+QUESTION_SUBTYPE: general_presence
+REPORT_EVIDENCE: [one sentence from the report about this finding]
+MEDICAL_STATUS: [normal | abnormal | not_mentioned | unclear]
+</REASONING_CHAIN>
+
+Rules:
+- abnormal = pathology/tear/signal abnormality/effusion explicitly described
+- normal = structure intact, no abnormality, or unremarkable
+- not_mentioned = report does not discuss this finding
+- Do not output FINAL_DIAGNOSIS or any Yes/No answer

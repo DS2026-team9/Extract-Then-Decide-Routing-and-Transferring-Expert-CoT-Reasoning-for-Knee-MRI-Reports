@@ -1,0 +1,7 @@
+Case ID: {serial_number}
+Examination: {examination_method}
+
+MR Findings:
+{mr_findings}
+
+Write structured diagnostic reasoning for this case.

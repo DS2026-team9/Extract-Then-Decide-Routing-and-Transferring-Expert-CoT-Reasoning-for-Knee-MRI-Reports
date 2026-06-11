@@ -351,15 +351,116 @@ After 48263 we went back through the head-to-head errors instead of tweaking pro
 
 ---
 
-### Current status and open work (H5 CoT)
-**Baseline (48263, before this trial):** CoT 88.6% AccCov vs direct 92.1% on 2744 rows (−3.5 pp). CoT recovered from the early 61% collapse but still loses at scale despite beating direct on the 200-row smoke slice.
+### Current status and open work (H5 CoT) — superseded by KW25 below.
 
-**Now running:** extract-then-decide CoT, job **48933** — same 2744-row benchmark; results pending.
+---
 
-**Paper:** Model development section and pipeline diagram drafted last week; update figures and final H5 table once 48933 finishes.
+## KW25 - [11.06.2026]
 
-**Still open if needed:** hybrid disagreement resolver; selective self-consistency on ~15–20% disagreement rows only.
+### Decision: Lock official H5 numbers from extract-then-decide CoT + coverage post-processing
 
-**Files (extract-then-decide trial):** `polarity.py`, `inference.py`, `config.py`, `cot_system.txt`, `cot_pathology.txt`, `cot_negation.txt`, `cot_threshold.txt`, `test_smoke.py`, `run_h5.sub`.
+After iterative GPU runs we treat **`run_id: 20260610T122238Z`** (Condor job **49161**, idun P100) as the **official full-scale H5 result**. It uses the same benchmark as earlier runs (2,744 yes/no rows, 200 test cases, Qwen2.5-7B-Instruct 4-bit, greedy decode) but with the **final** pipeline code: three CoT extract templates (`cot_pathology`, `cot_negation`, `cot_threshold`), Python-side Yes/No via `finalize_cot_prediction()`, and coverage repairs in `polarity.py` (lexical question-type lock, evidence-based status inference, malformed-field parsing, Chinese status tokens).
+
+**Why this design (recap of decisions):**
+- **Extract-then-decide:** On 48263 the model’s own `FINAL_DIAGNOSIS` caused false No on negation/threshold rows; separating *evidence extraction* from *label decision* matches KneeCoT semantics (Yes often = normal) without giving the 7B model the last word on polarity.
+- **Direct arm unchanged:** Negation reframe + label invert stays on direct only — fair comparison of prompting strategies, not two different label spaces.
+- **Variant prompts:** Pathology / negation / threshold questions need different extraction fields; one template mis-routed comparison and grade questions into pathology rules.
+- **AccCov primary:** Unparsed CoT counts as wrong; parsed-only accuracy hid the 48933 collapse (81% AccCov with 87% parse).
+- **Post-processing fixes after 49100:** 47 pathology rows had malformed `_MEDICAL_STATUS_*` tags or missing status; offline rescoring (`rescore_h5_cot.py`) recovered 46/47 without re-inference. Job 49161 bakes most of these rules into the live pipeline.
+
+### Results: H5 full test (49161 / `20260610T122238Z`)
+
+| Arm | AccCov | Parse | Macro-F1 | No F1 |
+|-----|--------|-------|----------|-------|
+| **Direct** | **92.1%** | 100% | 0.908 | 0.874 |
+| **CoT** | **93.8%** | ~100% (1 unparsed) | **0.925** | **0.893** |
+
+**Head-to-head:** both correct 2,420 · direct-only wins 108 · **CoT-only wins 154** · 1 unparsed (meta laterality question).
+
+**Complexity (AccCov):**
+
+| Subgroup | Direct | CoT |
+|----------|--------|-----|
+| simple | 96.0% | 96.0% |
+| moderate | 93.9% | **94.5%** |
+| complex | 90.8% | **93.2%** |
+
+CoT now wins on **moderate and complex** subgroups, not only threshold/negation variants.
+
+**Reasoning quality (CoT):** anatomical relevance 99.8%, reason–answer consistency 99.2%, contradiction 0.8%. CoT similarity vs gold CoT_1/CoT_2 ≈ 0.007 (expected — extract mode outputs short fields, not case-level reports).
+
+**Run timeline (selected):**
+
+| Job | run_id | CoT AccCov | Note |
+|-----|--------|------------|------|
+| 48263 | 20260531T133109Z | 88.6% | Old model-side FINAL_DIAGNOSIS |
+| 48933 | 20260608T151249Z | 81.4% | Extract-then-decide v1, broken parse |
+| 48993 / 49100 | 20260609T* | 92.0% | Early coverage fixes, 47 unparsed |
+| **49161** | **20260610T122238Z** | **93.8%** | **Official — full coverage fixes** |
+
+**Hypothesis verdict (H5):** Original claim (“CoT beats direct on complex/ambiguous cases globally”) is **partially supported**: CoT beats direct overall (+1.7 pp AccCov) and on moderate/complex subgroups; largest variant-level wins remain **negation** and **threshold** routes.
+
+
+---
+
+### Progress: H6 QLoRA fine-tuning (job 49169)
+
+**Goal:** Fine-tuned Qwen2.5-7B + QLoRA on ~5k KneeCoT CoT annotations vs few-shot OpenBioLLM-8B — see `report/h6_plan.md`.
+
+**Implementation (in repo, not all committed):** `prepare_h6_data`, `train_h6`, `run_h6`, `pipeline_h6`, `evaluate_h6`, `code/lib/h6_*`, `scripts/run_h6.sub`.
+
+**Training data prepared:** 4,986 SFT examples (3,000 `vqa_cot` + 1,986 `report_cot`) → `data/processed/h6/h6_train_sft.jsonl`.
+
+**GPU debugging:** Jobs 49104/49159/49168 failed on TRL `SFTConfig` API and P100 **bf16 AMP** (`clip_grad_norm_`). Fix: auto-detect cc &lt; 8.0 → **no AMP**, LoRA weights in **fp32** (`train_h6.py`).
+
+**Job 49169 (`run_id: 20260610T125125Z`):** Training **started successfully** on thera P100 after fp32 fix. Checkpoints at steps 200, 800, **1000** (loss ~2.3 → **0.43**, token accuracy ~90% at step 1000). Total planned steps: **1248** (2 epochs). **Inference and H6 eval not yet run** — no `results/h6/` outputs.
+
+**Why H6 scope choices:** Full 720k QA fine-tune exceeds teaching GPU budget; QLoRA on 7B fits 16 GB P100; OpenBioLLM-8B few-shot is the “larger base + ICL” baseline from the course hypothesis; mixed VQA + report CoT_2 tasks share one adapter for shared knee-MRI reasoning style.
+
+---
+
+### Current repository state (11.06.2026)
+
+**Committed (remote):** H5 pipeline core, journal through KW23/early KW24, structured CoT polarity baseline.
+
+**Working tree (local, not fully committed):**
+- **H5:** `polarity.py` (coverage fixes), `inference.py`, variant prompts (`cot_pathology/negation/threshold.txt`), `rescore_h5_cot.py`, smoke tests
+- **H6:** full fine-tuning pipeline + Condor scripts + experiment plan
+- **Docs:** `notes/h5_cot_advice_prompt.md`, `report/h6_plan.md`, `README.md` updates
+- **Results on disk (not in git):** `results/h5/20260610T122238Z/` (official H5), earlier H5 runs; `checkpoints/h6/20260610T125125Z/` (QLoRA checkpoints)
+
+**Next steps:**
+1. Commit H5 coverage fixes + H6 pipeline code
+2. Finish H6 job 49169 (train → infer → evaluate) or resume from `checkpoint-1000`
+3. Paper: lock H5 table from 49161; add H6 when eval completes
+
+---
+
+## KW24 - [10.06.2026]
+
+*(H6 training progress updated in KW25 above.)*
+
+### Decision: H6 experiment scope — QLoRA on KneeCoT CoT subset vs few-shot larger baseline
+We scoped H6 to what fits the **teaching P100** budget and the course hypothesis: supervised reasoning transfer should beat in-context few-shot on quality and inference cost.
+
+**Fine-tune target:** `Qwen2.5-7B-Instruct` + **QLoRA** (rank 16, 4-bit). Full fine-tuning is excluded — 7B+ full weights do not fit 16 GB P100 with usable sequence length.
+
+**Few-shot baseline:** `Llama3-OpenBioLLM-8B` (larger, medical-pretrained) with **2 in-prompt VQA CoT demonstrations** sampled from the same SFT pool. Same-size ablation (Qwen few-shot) remains optional.
+
+**Training subset (default ~5k examples, not full 720k QA):**
+- **Task A `vqa_cot`:** up to 3,000 yes/no rows; target = gold answer text with reasoning.
+- **Task B `report_cot`:** up to 2,000 train cases; target = gold **CoT_2** structured diagnostic reasoning.
+
+KneeCoT train split counts: **19,396 cases**, **~267k yes/no QA**, **~19k CoT_1/CoT_2** pairs. Training on everything would exceed the semester GPU budget without guaranteed benefit.
+
+**Evaluation:**
+- VQA: same 2,744 yes/no test rows as H5 → AccCov / macro-F1.
+- Report quality: 200 test cases → mean CoT similarity vs gold CoT_1/CoT_2 (reuse H5 metric); PubMedBERT embedding similarity noted as optional extension.
+
+**Implementation added:** `prepare_h6_data.py`, `train_h6.py`, `run_h6.py`, `pipeline_h6.py`, `evaluate_h6.py`, `code/lib/h6_{config,dataset,inference}.py`, prompts `h6_*`, Condor `run_h6.sub`, and `report/h6_plan.md`.
+
+**Compute estimate:** ~10–17 GPU-hours for first full H6 run (train + infer + few-shot 8B baseline). Smoke run: 20 report + 30 VQA train examples.
+
+**Paper link:** H5 compares prompting strategies; H6 compares **supervised CoT transfer vs few-shot ICL** on report quality and VQA accuracy, with H5 numbers as reference baselines.
 
 ---

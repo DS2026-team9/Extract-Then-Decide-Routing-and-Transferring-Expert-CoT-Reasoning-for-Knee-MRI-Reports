@@ -28,9 +28,16 @@ results/**/*
 !results/h5/
 results/h5/*
 !results/h5/.gitkeep
+!results/h6/
+results/h6/*
+!results/h6/.gitkeep
 
 logs/*
 !logs/.gitkeep
+
+# QLoRA adapters (train locally — see README)
+checkpoints/**/*
+!checkpoints/.gitkeep
 
 # Model / imaging artifacts
 *.nii

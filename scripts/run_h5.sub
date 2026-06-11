@@ -30,10 +30,12 @@ request_cpus            = 4
 request_memory          = 32G
 request_disk            = 20G
 
+# Teaching accounts (AcctGroup=teaching) only match teaching GPU nodes (e.g. thera P100).
+# Do not add H200/Blackwell/A100 requirements here — those nodes reject teaching jobs.
 requirements            = UidDomain == "cs.uni-saarland.de"
 +WantGPUHomeMounted     = true
 
 # Optional: override run size (REPO_ROOT is resolved in run_h5_condor.sh from $HOME).
-environment             = "MAX_CASES=50 MAX_ROWS=200"
+environment             = "MAX_CASES=200 MAX_ROWS=2744"
 
 queue 1

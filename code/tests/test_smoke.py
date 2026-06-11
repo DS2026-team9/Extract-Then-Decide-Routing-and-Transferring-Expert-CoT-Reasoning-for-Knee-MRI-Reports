@@ -80,7 +80,7 @@ def test_echo_normalization():
 
 
 def test_prompt_render():
-    template = load_prompt_template("cot")
+    template = load_prompt_template("cot_pathology")
     prompt = render_prompt(
         template,
         serial_number="GJB1",
@@ -90,17 +90,26 @@ def test_prompt_render():
         question_block="Original question:\nIs there ACL injury?\n",
     )
     assert "TARGET_FINDING:" in prompt
-    assert "QUESTION_CONDITION:" in prompt
+    assert "ORIGINAL_QUESTION_TYPE:" in prompt
     assert "ACL injury?" in prompt
-    assert "Case ID:" not in prompt
+    assert "Do not output FINAL_DIAGNOSIS" in prompt
 
     system = load_prompt_template("cot_system")
-    assert "ORIGINAL QUESTION" in system
+    assert "extract" in system.lower()
+    assert "FINAL_DIAGNOSIS" in system
+
+    from code.lib.polarity import select_cot_prompt_variant
+
+    q_neg = "该患者本次膝关节 MRI 检查，后交叉韧带是否未见明确异常？"
+    assert select_cot_prompt_variant(q_neg) == "cot_negation"
+    q_thr = "该患者本次膝关节 MRI 检查，半月板内高信号是否达关节面边缘？"
+    assert select_cot_prompt_variant(q_thr) == "cot_threshold"
+    q_path = "该患者本次膝关节 MRI 检查，前交叉韧带是否存在损伤？"
+    assert select_cot_prompt_variant(q_path) == "cot_pathology"
 
 
 def test_negation_reframe():
     from code.lib.negation import invert_yes_no, model_question_for_prompt, reframe_negated_question, requires_label_inversion
-    from code.lib.negation import align_pred_with_finding_status
 
     q = "该患者本次膝关节 MRI 检查，后交叉韧带是否未见明确异常？"
     reframed, changed = reframe_negated_question(q)
@@ -143,19 +152,17 @@ def test_negation_reframe():
         question_reframed=True,
     )
     assert pred == "Yes"
-    assert repair is None
+    assert repair == "extract_decide"
 
     q_smooth = "该患者本次膝关节 MRI 检查，关节面软骨是否光整？"
-    raw_smooth = (
-        "OBSERVATION: Joint surface cartilage appears smooth.\n"
-        "RELEVANCE: No irregularity described.\n"
-        "FINDING_STATUS: normal\n"
-        "CONCLUSION: Answer: Yes\n"
-        "<FINAL_DIAGNOSIS>Yes</FINAL_DIAGNOSIS>"
-    )
+    raw_smooth = """<REASONING_CHAIN>
+TARGET_FINDING: joint surface cartilage
+ORIGINAL_QUESTION_TYPE: morphology_normal
+REPORT_EVIDENCE: Joint surface cartilage appears smooth.
+MEDICAL_STATUS: normal
+</REASONING_CHAIN>"""
     reframed_smooth, _ = reframe_negated_question(q_smooth)
-    assert align_pred_with_finding_status("Yes", raw_smooth) == "No"
-    pred_smooth, _ = _finalize_prediction(
+    pred_smooth, repair_smooth = _finalize_prediction(
         question=q_smooth,
         model_question=reframed_smooth,
         raw_output=raw_smooth,
@@ -163,6 +170,7 @@ def test_negation_reframe():
         question_reframed=True,
     )
     assert pred_smooth == "Yes"
+    assert repair_smooth == "extract_decide"
 
 
 def test_polarity_repair():
@@ -206,7 +214,7 @@ CONSISTENT_WITH_RULE: Yes
         question_reframed=True,
     )
     assert pred == "Yes"
-    assert repair in {"original_answer_field", "structured_field_repair"}
+    assert repair == "extract_decide"
 
     repaired, tag = repair_from_structured_fields(
         question=q,
@@ -222,7 +230,7 @@ ANSWER_RULE: morphology_normal + normal -> Yes
         question_reframed=True,
     )
     assert repaired == "Yes"
-    assert tag == "structured_field_repair"
+    assert tag == "extract_decide"
 
     q_exist = "该患者本次膝关节 MRI 检查，前交叉韧带是否存在损伤？"
     assert should_route_to_direct(q_exist) or classify_question_type(q_exist) == "pathology_exists"
@@ -268,7 +276,7 @@ QUESTION_ANSWER_TO_ORIGINAL_QUESTION: Yes
         question_reframed=False,
     )
     assert pred == "No"
-    assert repair == "threshold_repair"
+    assert repair == "extract_decide"
 
     q_acl = "该患者本次膝关节 MRI 检查，前交叉韧带连续性是否清晰？"
     assert classify_question_type(q_acl) == "normality_confirmed"
@@ -380,6 +388,196 @@ def test_reasoning_quality():
     assert summary["contradiction_rate"] == 0.5
 
 
+def test_extract_then_decide_coverage_fixes():
+    from code.lib.inference import _finalize_prediction
+    from code.lib.polarity import (
+        classify_question_type,
+        extract_structured_cot_fields,
+        existence_like_question,
+    )
+
+    q = "该患者本次膝关节 MRI 检查，关节周围软组织是否见渗出？"
+    assert classify_question_type(q) == "pathology_exists"
+    assert existence_like_question(q)
+
+    raw_loose = """<REASONING_CHAIN>
+TARGET_FINDING: 关节周围软组织
+<ORIGINAL-question_type>pathology_exists</ORIGINAL-question_type>
+QUESTION_SUBTYPE: general_presence
+REPORT_EVIDENCE: 关节周围软组织见渗出。
+<MEDICAL_STATUS>abnormal</MEDICAL_STATUS>
+</REASONING_CHAIN>"""
+
+    fields = extract_structured_cot_fields(raw_loose)
+    assert fields["QUESTION_TYPE"] == "pathology_exists"
+    assert fields["MEDICAL_STATUS"] == "abnormal"
+
+    pred, repair = _finalize_prediction(
+        question=q,
+        model_question=q,
+        raw_output=raw_loose,
+        prompt_type="cot",
+        question_reframed=False,
+    )
+    assert pred == "Yes"
+    assert repair == "extract_decide"
+
+    q_degree = "该患者本次膝关节 MRI 检查，关节周围软组织是否见渗出？"
+    raw_degree = """<REASONING_CHAIN>
+TARGET_FINDING: 关节周围软组织
+QUESTION_SUBTYPE: general_presence
+REPORT_EVIDENCE: 关节周围软组织见渗出。
+MEDICAL_STATUS: abnormal
+</REASONING_CHAIN>"""
+    pred_degree, repair_degree = _finalize_prediction(
+        question=q_degree,
+        model_question=q_degree,
+        raw_output=raw_degree,
+        prompt_type="cot",
+        question_reframed=False,
+    )
+    assert pred_degree == "Yes"
+    assert repair_degree in {"extract_decide", "extract_decide_existence_fallback"}
+
+    # Fix 1: lexical lock overrides wrong model QUESTION_TYPE (光整 + morphology_abnormal)
+    q_smooth = "该患者本次膝关节 MRI 检查，关节面软骨是否光整？"
+    raw_wrong_type = """<REASONING_CHAIN>
+TARGET_FINDING: cartilage
+ORIGINAL_QUESTION_TYPE: morphology_abnormal
+REPORT_EVIDENCE: Cartilage surface irregularity noted.
+MEDICAL_STATUS: abnormal
+</REASONING_CHAIN>"""
+    pred_smooth, repair_smooth = _finalize_prediction(
+        question=q_smooth,
+        model_question=q_smooth,
+        raw_output=raw_wrong_type,
+        prompt_type="cot",
+        question_reframed=False,
+    )
+    assert pred_smooth == "No"
+    assert repair_smooth == "extract_decide"
+
+    # Fix 2: infer status from evidence when MEDICAL_STATUS missing
+    q_signal = "该患者本次膝关节 MRI 检查，左股骨下段是否见少许稍高信号影？"
+    raw_no_status = """<REASONING_CHAIN>
+TARGET_FINDING: 股骨下段
+ORIGINAL-question_type: pathology_exists
+REPORT_EVIDENCE: 股骨下段见少许稍高信号影。
+</REASONING_CHAIN>"""
+    pred_signal, repair_signal = _finalize_prediction(
+        question=q_signal,
+        model_question=q_signal,
+        raw_output=raw_no_status,
+        prompt_type="cot",
+        question_reframed=False,
+    )
+    assert pred_signal == "Yes"
+    assert repair_signal == "extract_evidence_status"
+
+    # Fix 3: comparison questions route to threshold prompt
+    from code.lib.polarity import select_cot_prompt_variant
+
+    assert select_cot_prompt_variant("该患者本次膝关节 MRI 检查，左膝关节积液是否较前增多？") == "cot_threshold"
+    assert select_cot_prompt_variant("该患者本次膝关节 MRI 检查，半月板是否存在损伤？") == "cot_pathology"
+
+
+def test_h6_sft_example_building():
+    from code.lib.h6_dataset import (
+        SFTExample,
+        build_fewshot_vqa_prompt,
+        build_h6_sft_examples,
+        build_report_sft_example,
+        build_vqa_sft_example,
+    )
+    from code.lib.data_loader import VQARow
+
+    row = VQARow(
+        case_id="GJB0001000",
+        question="该患者本次膝关节 MRI 检查，左侧前交叉韧带是否存在异常信号？",
+        question_type="yes_no",
+        examination_method="MRI",
+        mr_findings="ACL signal increased.",
+        gold_answer="Yes。左侧前交叉韧带增粗。",
+        gold_yes_no="Yes",
+        complexity_score=2,
+        is_ambiguous=False,
+        split="train",
+    )
+    vqa_example = build_vqa_sft_example(row)
+    assert vqa_example is not None
+    assert vqa_example.task == "vqa_cot"
+    assert len(vqa_example.to_messages()) == 3
+
+    report_example = build_report_sft_example(
+        case_id="GJB0001000",
+        split="train",
+        examination_method="MRI",
+        mr_findings="ACL signal increased.",
+        cot_2="Step 1: observation\nFinal diagnosis: ACL inflammation.",
+        complexity=2,
+    )
+    assert report_example is not None
+    assert report_example.task == "report_cot"
+
+    system_prompt, user_prompt = build_fewshot_vqa_prompt(
+        case_id=row.case_id,
+        examination_method=row.examination_method,
+        mr_findings=row.mr_findings,
+        question=row.question,
+        demonstrations=[vqa_example],
+    )
+    assert "Example 1" in user_prompt
+    assert system_prompt
+
+    data_dir = REPO_ROOT / "data" / "kneecot"
+    if (data_dir / "train_data").is_dir():
+        examples = build_h6_sft_examples(
+            data_dir,
+            split="train",
+            max_report_cases=2,
+            max_vqa_examples=3,
+            seed=7,
+        )
+        assert examples
+        assert {example.task for example in examples} <= {"vqa_cot", "report_cot"}
+
+
+def test_unparsed_coverage_rescore_fixes():
+    from code.lib.polarity import extract_structured_cot_fields, finalize_cot_prediction
+
+    raw_underscore = """<TARGET_FINDING>髌骨骨质</TARGET_FINDING>
+<ORIGINAL-question_type>pathology_exists</ORIGINAL-question_type>
+<QUESTION_SUBTYPE>general_presence</QUESTION_SUBTYPE>
+<REPORT_EVIDENCE>髌骨骨质可见片状长T2信号。</REPORT_EVIDENCE>
+_MEDICAL_STATUS_abnormal_
+</REASONING_CHAIN>"""
+    fields = extract_structured_cot_fields(raw_underscore)
+    assert fields["MEDICAL_STATUS"] == "abnormal"
+    q = "该患者本次膝关节 MRI 检查，髌骨骨质是否存在异常信号？"
+    pred, _ = finalize_cot_prediction(question=q, raw_output=raw_underscore)
+    assert pred == "Yes"
+
+    raw_chinese = """<REASONING_CHAIN>
+TARGET_FINDING: 后交叉韧带
+ORIGINAL-question_TYPE: 病理存在
+QUESTION_SUBTYPE: 一般存在
+REPORT_EVIDENCE: 前、后交叉韧带及胫腓侧副韧带未见异常。
+MEDICAL_STATUS: 正常
+</REASONING_CHAIN>"""
+    q_pcl = "该患者本次膝关节 MRI 检查，后交叉韧带是否存在损伤？"
+    pred_pcl, _ = finalize_cot_prediction(question=q_pcl, raw_output=raw_chinese)
+    assert pred_pcl == "No"
+
+    raw_signal = """<REASONING_CHAIN>
+TARGET_FINDING: 后交叉韧带
+REPORT_EVIDENCE: 后交叉韧带形态、行走未见明显异常，T2WI信号增高。
+MEDICAL_STATUS: abnormal
+</REASONING_CHAIN>"""
+    q_signal = "该患者本次膝关节 MRI 检查，后交叉韧带 T2WI 信号是否增高？"
+    pred_signal, _ = finalize_cot_prediction(question=q_signal, raw_output=raw_signal)
+    assert pred_signal == "Yes"
+
+
 if __name__ == "__main__":
     test_parse_yes_no()
     test_cot_parsing()
@@ -393,4 +591,7 @@ if __name__ == "__main__":
     test_coverage_penalized_metrics()
     test_parsing_malformed_cot()
     test_reasoning_quality()
+    test_extract_then_decide_coverage_fixes()
+    test_h6_sft_example_building()
+    test_unparsed_coverage_rescore_fixes()
     print("All smoke tests passed.")

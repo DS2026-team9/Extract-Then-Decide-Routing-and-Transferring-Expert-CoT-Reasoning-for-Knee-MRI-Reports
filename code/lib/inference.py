@@ -7,9 +7,7 @@ from typing import Any
 
 from code.lib.config import (
     COT_ASSISTANT_PREFILL,
-    COT_CONSISTENCY_REPAIR,
-    COT_POLARITY_REPAIR,
-    COT_PREFER_ORIGINAL_ANSWER_FIELD,
+    COT_EXTRACT_THEN_DECIDE,
     COT_REPETITION_PENALTY,
     COT_STOP_STRINGS,
     DEFAULT_MODEL,
@@ -18,14 +16,13 @@ from code.lib.config import (
     MAX_NEW_TOKENS_DIRECT,
 )
 from code.lib.data_loader import VQARow
-from code.lib.negation import align_pred_with_finding_status, invert_yes_no, model_question_for_prompt
+from code.lib.negation import invert_yes_no, model_question_for_prompt
 from code.lib.polarity import (
-    apply_evidence_threshold_repair,
-    classify_question_type,
     classify_question_subtype,
-    expected_yes_no,
+    classify_question_type,
     extract_structured_cot_fields,
-    repair_from_structured_fields,
+    finalize_cot_prediction,
+    select_cot_prompt_variant,
     should_route_to_direct,
 )
 from code.lib.parsing import (
@@ -33,11 +30,9 @@ from code.lib.parsing import (
     extract_reasoning_chain,
     extract_yes_no,
     normalize_model_output,
-    resolve_reasoning_text,
 )
 from code.lib.predictions_io import save_predictions
 from code.lib.prompts import load_prompt_template, render_prompt
-from code.lib.reasoning_quality import reason_answer_contradiction
 from code.lib.run_utils import default_run_id
 
 
@@ -233,6 +228,12 @@ def generate_cot_response(
         stage1 = COT_ASSISTANT_PREFILL + stage1
 
     stage1_clean = normalize_model_output(stage1, assistant_prefill=COT_ASSISTANT_PREFILL or None)
+
+    if COT_EXTRACT_THEN_DECIDE:
+        if "</REASONING_CHAIN>" not in stage1_clean.upper():
+            stage1_clean = stage1_clean.rstrip() + "\n</REASONING_CHAIN>"
+        return stage1_clean, "extract_pass"
+
     if extract_yes_no(stage1_clean, prompt_type="cot"):
         return stage1_clean, "single_pass"
 
@@ -273,69 +274,15 @@ def _finalize_prediction(
     prompt_type: str,
     question_reframed: bool,
 ) -> tuple[str | None, str | None]:
-    """Map model output to gold-aligned Yes/No; polarity repair for structured CoT."""
+    """Map model output to gold-aligned Yes/No."""
+    if prompt_type == "cot" and COT_EXTRACT_THEN_DECIDE:
+        return finalize_cot_prediction(question=question, raw_output=raw_output)
+
     repair: str | None = None
-    fields = extract_structured_cot_fields(raw_output) if prompt_type == "cot" else {}
     model_pred = extract_yes_no(raw_output, prompt_type=prompt_type)
-
-    if prompt_type == "cot" and COT_PREFER_ORIGINAL_ANSWER_FIELD:
-        original_answer = fields.get("QUESTION_ANSWER_TO_ORIGINAL_QUESTION")
-        if original_answer in {"Yes", "No"}:
-            model_pred = original_answer
-            repair = "original_answer_field"
-            thresholded, threshold_tag = apply_evidence_threshold_repair(question, model_pred, fields)
-            if threshold_tag:
-                return thresholded, threshold_tag
-            if COT_POLARITY_REPAIR:
-                q_type = fields.get("QUESTION_TYPE") or classify_question_type(question)
-                subtype = fields.get("QUESTION_SUBTYPE") or classify_question_subtype(question)
-                med = fields.get("MEDICAL_STATUS", "")
-                strength = fields.get("EVIDENCE_STRENGTH", "")
-                expected = (
-                    expected_yes_no(
-                        q_type,
-                        med,
-                        evidence_strength=strength or None,
-                        question_subtype=subtype,
-                        question=question,
-                    )
-                    if med
-                    else None
-                )
-                if expected and expected != model_pred:
-                    model_pred = expected
-                    repair = "structured_field_repair"
-            return model_pred, repair
-
-    if prompt_type == "cot" and COT_CONSISTENCY_REPAIR and model_pred:
-        check_question = model_question if question_reframed else question
-        stub = {"question": check_question, "raw_output": raw_output}
-        reasoning = resolve_reasoning_text(stub)
-        if reasoning and reason_answer_contradiction(check_question, reasoning, model_pred):
-            flipped = invert_yes_no(model_pred)
-            if flipped:
-                model_pred = flipped
-                repair = "consistency_repair"
-
-    if prompt_type == "cot" and model_pred and question_reframed:
-        aligned = align_pred_with_finding_status(model_pred, raw_output)
-        if aligned != model_pred:
-            model_pred = aligned
-            repair = repair or "finding_status_repair"
 
     if question_reframed and model_pred:
         model_pred = invert_yes_no(model_pred)
-
-    if prompt_type == "cot" and COT_POLARITY_REPAIR and model_pred:
-        repaired, tag = repair_from_structured_fields(
-            question=question,
-            model_pred=model_pred,
-            raw_output=raw_output,
-            question_reframed=question_reframed,
-        )
-        if tag and repaired:
-            model_pred = repaired
-            repair = repair or tag
 
     return model_pred, repair
 
@@ -354,7 +301,6 @@ def run_inference(
     routing: str | None = None,
 ) -> list[dict[str, Any]]:
     template_direct = load_prompt_template("direct")
-    template_cot = load_prompt_template("cot")
     system_prompt = load_prompt_template("cot_system").strip()
     if max_new_tokens is None:
         max_new_tokens = MAX_NEW_TOKENS_COT if prompt_type in {"cot", "hybrid"} else MAX_NEW_TOKENS_DIRECT
@@ -380,7 +326,8 @@ def run_inference(
         else:
             effective_type = prompt_type
 
-        template = template_direct if effective_type == "direct" else template_cot
+        cot_variant = None if effective_type == "direct" else select_cot_prompt_variant(row.question)
+        template = template_direct if effective_type == "direct" else load_prompt_template(cot_variant)
 
         if effective_type == "direct":
             negation_note = ""
@@ -450,6 +397,7 @@ def run_inference(
             "routed_to": effective_type if prompt_type == "hybrid" or routing == "hybrid" else None,
             "question_type_heuristic": classify_question_type(row.question),
             "question_subtype_heuristic": classify_question_subtype(row.question),
+            "cot_prompt_variant": cot_variant,
             "model_name": model_name,
             "prompt": prompt,
             "original_question": original_question,

@@ -1,0 +1,9 @@
+Case ID: {serial_number}
+Examination: {examination_method}
+
+MR Findings:
+{mr_findings}
+
+Question: {question}
+
+Provide brief reasoning, then answer on the last line as: Answer: Yes or Answer: No.

@@ -1,0 +1,22 @@
+MR Findings:
+{mr_findings}
+
+{question_block}
+
+Extract evidence for this threshold diagnostic question. Do NOT output Yes or No — only structured fields.
+
+<REASONING_CHAIN>
+TARGET_FINDING: [finding or anatomy asked about]
+ORIGINAL_QUESTION_TYPE: pathology_exists
+QUESTION_SUBTYPE: [threshold_condition | grade_condition | surface_reach_or_extension | severe_diagnosis]
+QUESTION_CONDITION: [the exact condition the question asks — e.g. signal reaches articular surface]
+REPORT_EVIDENCE: [one sentence from the report]
+EVIDENCE_STRENGTH: [explicit_positive | explicit_negative | partial_or_indirect | absent | unclear]
+MEDICAL_STATUS: [normal | abnormal | not_mentioned | unclear]
+</REASONING_CHAIN>
+
+Rules:
+- explicit_positive = report explicitly states the full QUESTION_CONDITION
+- partial_or_indirect = related signal or mild change but full condition not stated
+- mild signal alone without reaching surface / grade / tear → partial_or_indirect, not explicit_positive
+- Do not output FINAL_DIAGNOSIS or any Yes/No answer
