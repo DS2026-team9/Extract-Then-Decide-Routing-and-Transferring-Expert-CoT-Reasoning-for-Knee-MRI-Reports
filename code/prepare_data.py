@@ -21,6 +21,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--split", choices=["train", "test"], default="test")
     parser.add_argument("--question-type", default="yes_no")
     parser.add_argument("--max-cases", type=int, default=None)
+    parser.add_argument(
+        "--skip-cases",
+        type=int,
+        default=0,
+        help="Skip this many cases (file order) before collecting max-cases.",
+    )
     return parser.parse_args()
 
 
@@ -32,6 +38,7 @@ def main() -> None:
         split=args.split,
         question_types=question_types,
         max_cases=args.max_cases,
+        skip_cases=args.skip_cases,
     )
     save_rows_jsonl(rows, args.output)
     case_count = len({row.case_id for row in rows})

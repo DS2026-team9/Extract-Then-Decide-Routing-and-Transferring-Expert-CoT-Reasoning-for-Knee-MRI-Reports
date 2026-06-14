@@ -227,9 +227,10 @@ def save_sft_jsonl(examples: list[SFTExample], path: Path) -> None:
             handle.write(json.dumps(example.to_dict(), ensure_ascii=False) + "\n")
 
 
-def load_sft_jsonl(path: Path) -> list[dict[str, Any]]:
+def load_sft_jsonl(path: Path | str) -> list[dict[str, Any]]:
     records: list[dict[str, Any]] = []
-    with path.open(encoding="utf-8") as handle:
+    jsonl_path = Path(path)
+    with jsonl_path.open(encoding="utf-8") as handle:
         for line in handle:
             line = line.strip()
             if line:

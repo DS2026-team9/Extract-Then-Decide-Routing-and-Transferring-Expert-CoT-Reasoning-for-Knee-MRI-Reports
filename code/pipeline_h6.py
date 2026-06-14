@@ -197,6 +197,10 @@ def main() -> None:
             "-m",
             "code.evaluate_h6",
             *eval_targets,
+            "--data-dir",
+            str(args.data_dir),
+            "--split",
+            "test",
             "--output-json",
             str(eval_path),
         ]

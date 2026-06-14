@@ -1,0 +1,36 @@
+# HTCondor job: McNemar + bootstrap CIs for H5 direct vs CoT (CPU only — no GPU)
+#
+# Prerequisites:
+#   - predictions_direct.jsonl and predictions_cot.jsonl under results/h5/<RUN_ID>/
+#
+# Submit from conduit2 (submission node):
+#   cd ~/ds2026-H5H6-ID9-team_9
+#   condor_submit scripts/analyze_h5_significance.sub
+#
+# Optional override:
+#   condor_submit scripts/analyze_h5_significance.sub \
+#     -a 'environment = "RUN_ID=20260610T122238Z BOOTSTRAP_SAMPLES=5000"'
+
+universe                = docker
+docker_image            = pytorch/pytorch:2.5.1-cuda12.4-cudnn9-runtime
+executable              = scripts/analyze_h5_significance_condor.sh
+arguments               =
+
+output                  = logs/h5_significance.$(ClusterId).$(ProcId).out
+error                   = logs/h5_significance.$(ClusterId).$(ProcId).err
+log                     = logs/h5_significance.$(ClusterId).log
+
+should_transfer_files   = YES
+when_to_transfer_output = ON_EXIT
+transfer_input_files    = scripts/analyze_h5_significance_condor.sh
+
+request_cpus            = 2
+request_memory          = 8G
+request_disk            = 5G
+
+requirements            = UidDomain == "cs.uni-saarland.de"
++WantGPUHomeMounted     = true
+
+environment             = "RUN_ID=20260610T122238Z BOOTSTRAP_SAMPLES=5000"
+
+queue 1

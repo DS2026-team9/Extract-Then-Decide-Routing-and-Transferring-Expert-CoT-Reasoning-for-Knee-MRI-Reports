@@ -5,7 +5,6 @@ from pathlib import Path
 from code.lib.config import (
     DEFAULT_DATA_DIR,
     DEFAULT_MODEL,
-    OPENBIOLLM_MODEL,
     REPO_ROOT,
 )
 
@@ -16,8 +15,8 @@ DEFAULT_H6_CHECKPOINTS_DIR = REPO_ROOT / "checkpoints" / "h6"
 # Fine-tune this model (same family as H5 for a clean prompting vs SFT comparison).
 H6_FT_BASE_MODEL = DEFAULT_MODEL
 
-# Few-shot baseline: slightly larger medical-domain model, no adapter.
-H6_FEWSHOT_BASE_MODEL = OPENBIOLLM_MODEL
+# Few-shot baseline: same base as H5/H6-FT, no adapter (isolates QLoRA vs ICL).
+H6_FEWSHOT_BASE_MODEL = DEFAULT_MODEL
 
 # QLoRA — full fine-tuning does not fit on 16 GB P100 with 7B+ models.
 H6_LORA_R = 16

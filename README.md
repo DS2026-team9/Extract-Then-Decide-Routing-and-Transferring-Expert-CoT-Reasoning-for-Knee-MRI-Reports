@@ -7,16 +7,20 @@
 | **Course** | DS2026 — Exam Track 1.0 |
 | **Group** | Team 9 |
 | **Dataset** | [KneeCoT](https://huggingface.co/datasets/) (JSON annotations; no MRI volumes for H5/H6) |
-| **Primary model** | [Qwen2.5-7B-Instruct](https://huggingface.co/Qwen/Qwen2.5-7B-Instruct) (4-bit inference) |
-| **H6 baseline** | [Llama3-OpenBioLLM-8B](https://huggingface.co/aaditya/Llama3-OpenBioLLM-8B) (few-shot) |
+| **H5 / H6 model** | [Qwen2.5-7B-Instruct](https://huggingface.co/Qwen/Qwen2.5-7B-Instruct) (4-bit inference) |
+| **H6 few-shot baseline** | [Qwen2.5-7B-Instruct](https://huggingface.co/Qwen/Qwen2.5-7B-Instruct) (same base, no adapter) |
 
 **Team:** Anupam Varshney · Samuel Wächtersbach · Mah Nesaei Sabina · David Boehler · Hou Yiqing
 
 ## Goal
 
-**H5:** Compare **direct Yes/No prompting** vs **extract-then-decide CoT prompting** on KneeCoT yes/no VQA.
+**Three CoT methods** for KneeCoT yes/no VQA (all on Qwen2.5-7B-Instruct):
 
-**H6:** Compare **QLoRA fine-tuning** on KneeCoT CoT annotations vs **few-shot prompting** on a larger medical model — VQA accuracy, report quality, and inference cost.
+1. **Bucketing** — question-type prompts + extract-then-decide (H5) — *not few-shot*
+2. **QLoRA fine-tuning** on expert CoT annotations (H6-FT)
+3. **Few-shot in-context CoT** — 2 demos in prompt (H6-FS, job 49658)
+
+Direct prompting is the non-CoT baseline. Same 2,744-row test benchmark.
 
 Full write-up: [`report/REPORT.md`](report/REPORT.md) · Methodology log: [`JOURNAL.md`](JOURNAL.md)
 
@@ -24,8 +28,9 @@ Full write-up: [`report/REPORT.md`](report/REPORT.md) · Methodology log: [`JOUR
 
 | Experiment | Status | Key result |
 |------------|--------|------------|
-| **H5** | Complete | CoT **93.8%** AccCov vs direct **92.1%** on 2,744 test rows (`run_id: 20260610T122238Z`) |
-| **H6** | Training / eval pending | QLoRA on ~5k SFT examples; job 49169, checkpoint step 1000/1248 |
+| **H5** | Complete | Bucketing CoT **93.8%** vs direct **92.1%** (*p* = 0.005) |
+| **H6-FT** | Complete | **97.2%** AccCov |
+| **H6-FS** | Running (49658) | Qwen 7B few-shot re-run (old 49323 used OpenBioLLM-8B — ignore) |
 
 **Benchmark:** 200 KneeCoT test cases → **2,744 yes/no rows** (shared across H5 and H6 VQA eval).
 
@@ -139,7 +144,7 @@ python3 -m code.rescore_h5_cot results/h5/<run_id>/predictions_cot.jsonl \
 
 Three CoT prompt variants route by question type: `cot_pathology`, `cot_negation`, `cot_threshold`.
 
-**Official result** (`20260610T122238Z`, job 49161):
+**Official result** (`20260610T122238Z`, job 49161, Qwen2.5-7B-Instruct):
 
 | Arm | AccCov | Macro-F1 | No F1 |
 |-----|--------|----------|-------|
@@ -151,7 +156,7 @@ Three CoT prompt variants route by question type: `cot_pathology`, `cot_negation
 | Arm | Description |
 |-----|-------------|
 | **H6-FT** | Qwen2.5-7B + QLoRA (rank 16, ~5k SFT examples) |
-| **H6-FS** | OpenBioLLM-8B + 2 in-prompt VQA CoT demos |
+| **H6-FS** | Qwen2.5-7B + 2 in-prompt VQA CoT demos (no adapter) |
 
 SFT mix: 3k `vqa_cot` + ~2k `report_cot` → `data/processed/h6/h6_train_sft.jsonl`. Details: [`report/h6_plan.md`](report/h6_plan.md).
 

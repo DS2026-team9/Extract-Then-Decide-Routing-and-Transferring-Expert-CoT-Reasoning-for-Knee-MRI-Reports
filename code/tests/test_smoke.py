@@ -578,6 +578,37 @@ MEDICAL_STATUS: abnormal
     assert pred_signal == "Yes"
 
 
+def test_parse_h6_vqa_answer():
+    from code.lib.parsing import parse_h6_vqa_answer
+
+    assert parse_h6_vqa_answer("Yes。后交叉韧带形态、信号未见明显异常，连续性完整。") == "Yes"
+    assert parse_h6_vqa_answer("No。半月板后角见撕裂信号。") == "No"
+    assert parse_h6_vqa_answer("是。未见明显异常。") == "Yes"
+    assert parse_h6_vqa_answer("否。存在异常信号。") == "No"
+
+
+def test_load_sft_jsonl_accepts_str_path():
+    import tempfile
+    from pathlib import Path
+
+    from code.lib.h6_dataset import load_sft_jsonl, save_sft_jsonl, SFTExample
+
+    example = SFTExample(
+        task="vqa_cot",
+        case_id="GJB0001000",
+        split="train",
+        system_prompt="sys",
+        user_prompt="user",
+        assistant_response="Yes。",
+    )
+    with tempfile.TemporaryDirectory() as tmpdir:
+        path = Path(tmpdir) / "h6_train_sft.jsonl"
+        save_sft_jsonl([example], path)
+        records = load_sft_jsonl(str(path))
+    assert len(records) == 1
+    assert records[0]["task"] == "vqa_cot"
+
+
 if __name__ == "__main__":
     test_parse_yes_no()
     test_cot_parsing()
@@ -594,4 +625,6 @@ if __name__ == "__main__":
     test_extract_then_decide_coverage_fixes()
     test_h6_sft_example_building()
     test_unparsed_coverage_rescore_fixes()
+    test_parse_h6_vqa_answer()
+    test_load_sft_jsonl_accepts_str_path()
     print("All smoke tests passed.")

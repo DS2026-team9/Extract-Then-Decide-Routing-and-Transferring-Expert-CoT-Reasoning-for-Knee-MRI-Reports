@@ -13,7 +13,7 @@ We study **text-only visual question answering** on the **KneeCoT** dataset: str
 
 **H5 (prompting):** We compare **direct Yes/No prompting** against **extract-then-decide CoT prompting** on Qwen2.5-7B-Instruct. CoT reaches **93.8% AccCov** vs **92.1%** for direct on 2,744 test rows (+1.7 pp), with gains on moderate and complex cases.
 
-**H6 (supervised transfer):** We fine-tune the same 7B model with **QLoRA** on ~5k KneeCoT CoT annotations and compare against **few-shot OpenBioLLM-8B**. Training is implemented and running on Saarland HPC; **evaluation results are pending**.
+**H6 (supervised transfer):** We fine-tune Qwen2.5-7B with **QLoRA** on ~5k KneeCoT CoT annotations and compare against **few-shot Qwen2.5-7B** (same base, no adapter).
 
 Detailed methodology decisions are logged in `JOURNAL.md`. Implementation lives under `code/`.
 
@@ -56,7 +56,7 @@ KneeCoT provides rich annotations (MR findings, QA pairs, CoT_1/CoT_2). Full MRI
 | HPC | Saarland HTCondor (teaching P100 16 GB, thera/tenos/idun) |
 | Runtime | Docker PyTorch 2.5 + project `.venv` on GPU workers |
 | Primary model | `Qwen/Qwen2.5-7B-Instruct` (4-bit inference) |
-| H6 few-shot baseline | `aaditya/Llama3-OpenBioLLM-8B` |
+| H6 few-shot baseline | `Qwen/Qwen2.5-7B-Instruct` (same as H5/H6-FT) |
 | Primary metric | **AccCov** — unparsed outputs count as wrong |
 
 ---
@@ -159,7 +159,7 @@ Hybrid disagreement resolution (~91.5%) was **not** reported as primary — cons
 | Arm | Description |
 |-----|-------------|
 | **H6-FT** | Qwen2.5-7B + QLoRA (rank 16, 4-bit base) on mixed SFT data |
-| **H6-FS** | OpenBioLLM-8B + 2 in-prompt VQA CoT demonstrations |
+| **H6-FS** | Qwen2.5-7B + 2 in-prompt VQA CoT demos (no adapter) |
 | References | H5 direct (92.1%) and H5 CoT (93.8%) |
 
 **SFT tasks (mixed in one adapter):**

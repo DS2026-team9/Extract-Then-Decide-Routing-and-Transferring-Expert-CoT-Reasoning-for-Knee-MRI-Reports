@@ -29,6 +29,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--top-p", type=float, default=1.0)
     parser.add_argument("--no-4bit", action="store_true")
     parser.add_argument("--skip-existing", action="store_true")
+    parser.add_argument(
+        "--direct-no-reframe",
+        action="store_true",
+        help="Direct ablation only: use original question with no reframe/invert.",
+    )
     return parser.parse_args()
 
 
@@ -36,8 +41,16 @@ def main(args: argparse.Namespace | None = None) -> None:
     from code.lib.inference import run_inference, save_predictions
 
     args = args or parse_args()
+    if args.direct_no_reframe and args.prompt_type != "direct":
+        raise ValueError("--direct-no-reframe applies only to --prompt-type direct")
+
     run_id = args.run_id or default_run_id()
-    output = args.output or DEFAULT_RESULTS_DIR / run_id / f"predictions_{args.prompt_type}.jsonl"
+    if args.output is not None:
+        output = args.output
+    elif args.direct_no_reframe:
+        output = DEFAULT_RESULTS_DIR / run_id / "predictions_direct_no_reframe.jsonl"
+    else:
+        output = DEFAULT_RESULTS_DIR / run_id / f"predictions_{args.prompt_type}.jsonl"
 
     if args.skip_existing and output.is_file():
         print(f"Skipping existing predictions: {output}")
@@ -59,18 +72,21 @@ def main(args: argparse.Namespace | None = None) -> None:
         temperature=args.temperature,
         top_p=args.top_p,
         limit=args.max_rows,
+        direct_no_reframe=args.direct_no_reframe,
     )
     save_predictions(predictions, output)
 
     metadata = {
         "run_id": run_id,
-        "prompt_type": args.prompt_type,
+        "prompt_type": "direct_no_reframe" if args.direct_no_reframe else args.prompt_type,
+        "direct_no_reframe": args.direct_no_reframe,
         "model": args.model,
         "input_jsonl": str(args.input_jsonl),
         "output": str(output),
         "n_predictions": len(predictions),
     }
-    metadata_path = output.parent / f"metadata_{args.prompt_type}.json"
+    meta_name = "direct_no_reframe" if args.direct_no_reframe else args.prompt_type
+    metadata_path = output.parent / f"metadata_{meta_name}.json"
     metadata_path.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
     print(f"Saved {len(predictions)} predictions to {output}")
 

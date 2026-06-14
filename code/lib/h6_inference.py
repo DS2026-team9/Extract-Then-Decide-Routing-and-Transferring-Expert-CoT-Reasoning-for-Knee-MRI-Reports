@@ -24,11 +24,10 @@ from code.lib.h6_dataset import (
 )
 from code.lib.inference import (
     _build_model_and_tokenizer,
-    _finalize_prediction,
     generate_response,
 )
 from code.lib.negation import model_question_for_prompt
-from code.lib.parsing import extract_yes_no
+from code.lib.parsing import parse_h6_vqa_answer
 from code.lib.predictions_io import save_predictions
 from code.lib.prompts import load_prompt_template, render_prompt
 from code.lib.reasoning_quality import cot_reference_similarity
@@ -53,17 +52,11 @@ def _load_model(
     return torch, model, tokenizer
 
 
-def _parse_vqa_prediction(question: str, raw_output: str, question_reframed: bool) -> str | None:
-    pred, _ = _finalize_prediction(
-        question=question,
-        model_question=question,
-        raw_output=raw_output,
-        prompt_type="direct",
-        question_reframed=question_reframed,
-    )
+def _parse_vqa_prediction(raw_output: str) -> str | None:
+    pred = parse_h6_vqa_answer(raw_output)
     if pred in {"Yes", "No"}:
         return pred
-    return extract_yes_no(raw_output, prompt_type="direct")
+    return None
 
 
 def run_h6_vqa_inference(
@@ -150,7 +143,7 @@ def run_h6_vqa_inference(
             temperature=temperature,
             top_p=top_p,
         )
-        pred_yes_no = _parse_vqa_prediction(row.question, raw_output, question_reframed)
+        pred_yes_no = _parse_vqa_prediction(raw_output)
 
         predictions.append(
             {

@@ -6,3 +6,5 @@ sentencepiece>=0.2.0
 peft>=0.11.0
 trl>=0.9.0
 datasets>=2.19.0
+scipy>=1.11.0
+numpy>=1.24.0

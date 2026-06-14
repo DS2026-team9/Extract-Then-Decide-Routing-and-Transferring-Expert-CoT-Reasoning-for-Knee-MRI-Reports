@@ -413,7 +413,7 @@ CoT now wins on **moderate and complex** subgroups, not only threshold/negation 
 
 **GPU debugging:** Jobs 49104/49159/49168 failed on TRL `SFTConfig` API and P100 **bf16 AMP** (`clip_grad_norm_`). Fix: auto-detect cc &lt; 8.0 → **no AMP**, LoRA weights in **fp32** (`train_h6.py`).
 
-**Job 49169 (`run_id: 20260610T125125Z`):** Training **started successfully** on thera P100 after fp32 fix. Checkpoints at steps 200, 800, **1000** (loss ~2.3 → **0.43**, token accuracy ~90% at step 1000). Total planned steps: **1248** (2 epochs). **Inference and H6 eval not yet run** — no `results/h6/` outputs.
+**Job 49169 (`run_id: 20260610T125125Z`):** Training completed on thera P100 (fp32 LoRA fix). Final adapter at `checkpoints/h6/20260610T125125Z`. **Official H6 VQA results:** FT AccCov **97.2%**, few-shot **77.0%** on 200-case benchmark — see **KW26** for full tables, robustness, and pooled analysis.
 
 **Why H6 scope choices:** Full 720k QA fine-tune exceeds teaching GPU budget; QLoRA on 7B fits 16 GB P100; OpenBioLLM-8B few-shot is the “larger base + ICL” baseline from the course hypothesis; mixed VQA + report CoT_2 tasks share one adapter for shared knee-MRI reasoning style.
 
@@ -429,10 +429,10 @@ CoT now wins on **moderate and complex** subgroups, not only threshold/negation 
 - **Docs:** `notes/h5_cot_advice_prompt.md`, `report/h6_plan.md`, `README.md` updates
 - **Results on disk (not in git):** `results/h5/20260610T122238Z/` (official H5), earlier H5 runs; `checkpoints/h6/20260610T125125Z/` (QLoRA checkpoints)
 
-**Next steps:**
-1. Commit H5 coverage fixes + H6 pipeline code
-2. Finish H6 job 49169 (train → infer → evaluate) or resume from `checkpoint-1000`
-3. Paper: lock H5 table from 49161; add H6 when eval completes
+**Next steps:** *(superseded by KW26 — H6 eval complete, robustness pooled)*
+1. ~~Finish H6 job 49169~~ ✓
+2. Commit H5/H6 pipeline + journal updates
+3. Paper: lock three-method table; add ablation + robustness sections
 
 ---
 
@@ -462,5 +462,248 @@ KneeCoT train split counts: **19,396 cases**, **~267k yes/no QA**, **~19k CoT_1/
 **Compute estimate:** ~10–17 GPU-hours for first full H6 run (train + infer + few-shot 8B baseline). Smoke run: 20 report + 30 VQA train examples.
 
 **Paper link:** H5 compares prompting strategies; H6 compares **supervised CoT transfer vs few-shot ICL** on report quality and VQA accuracy, with H5 numbers as reference baselines.
+
+---
+
+## KW26 - [14.06.2026]
+
+### Results: H6 pipeline complete — official 200-case benchmark (`20260610T125125Z`)
+
+Job **49169** finished training; inference + evaluation completed in the same run (`run_id: 20260610T125125Z`, adapter `checkpoints/h6/20260610T125125Z`).
+
+| Method | AccCov | Macro-F1 | Yes F1 | No F1 |
+|--------|--------|----------|--------|-------|
+| **H6 fine-tuned (QLoRA)** | **97.2%** | 0.966 | 0.980 | 0.951 |
+| H6 few-shot (Qwen 7B, 2 demos) | 77.0% | 0.760 | 0.810 | 0.710 |
+
+**Complexity subgroups (200 cases, 2,744 rows):**
+
+| Subgroup | H6 FT | H6 few-shot |
+|----------|-------|-------------|
+| simple (248) | 99.2% | 77.0% |
+| moderate (786) | 97.7% | 72.3% |
+| complex (1710) | 96.6% | 79.2% |
+| ambiguous (2452) | 97.1% | 77.0% |
+| non-ambiguous (292) | 97.6% | 76.7% |
+
+**Reasoning quality (CoT-style outputs):**
+
+| Method | AnatRel | Consist | Contrad | AvgTok |
+|--------|---------|---------|---------|--------|
+| H6 FT | 99.6% | 90.1% | 9.9% | 2.7 |
+| H6 few-shot | 97.8% | 73.9% | 26.1% | 41.5 |
+| H5 CoT (ref.) | 99.8% | 99.2% | 0.8% | 19.0 |
+
+**Few-shot failure mode:** high Yes precision (99%) but low Yes recall (68%) — conservative bias, **617 missed Yes** vs only **14 missed No** on 200 cases. Fine-tuning is required; in-prompt CoT demos do not substitute for QLoRA on this task.
+
+**Decision:** Lock **H6-FT** as the official supervised method. **H6 few-shot on Qwen 7B** (job 49658) is the valid few-shot baseline. OpenBioLLM-8B few-shot (job 49323, 18.7%) is **invalid** — wrong model/setup; exclude from paper.
+
+**Three-method paper framing (supervisor Oliver):**
+1. **H5 CoT bucketing** — question-type prompts + extract-then-decide (`polarity.py`); not few-shot
+2. **H6 QLoRA fine-tuning** — ~5k CoT annotations
+3. **H6 few-shot** — 2 in-prompt CoT demos (same Qwen 7B backbone)
+
+H6 few-shot ≠ H5 direct; H6 uses end-to-end `h6_vqa_*` CoT without reframe/invert.
+
+---
+
+### Results: H5 paired significance on official 200-case run (job 49667)
+
+Fixed pairing key: `case_id||question||occurrence` (broken first attempt 49663 used question-only → 1334/2744 pairs — **discard**).
+
+| Metric | Value |
+|--------|-------|
+| Paired rows | 2,744 |
+| Direct AccCov | 92.1% |
+| CoT AccCov | 93.8% |
+| Diff (CoT − Direct) | **+1.7 pp** |
+| McNemar | direct-only 108, cot-only 154, **p = 0.005** |
+| Complex subgroup | +2.4 pp, **p = 0.003** |
+
+**Gold=No errors:** direct 36 wrong vs CoT **80** wrong; 60/80 CoT false-Yes from `cot_pathology` (pathology overcall trade-off persists at significance test scale).
+
+Saved: `results/h5/20260610T122238Z/significance_analysis.json`
+
+---
+
+### Ablation: H5 direct without negation reframe (job 49808)
+
+| Arm | AccCov | Δ vs official direct |
+|-----|--------|----------------------|
+| Direct (with reframe + invert) | 92.1% | — |
+| Direct (`--direct-no-reframe`) | **87.7%** | **−4.4 pp** |
+
+Reframe/invert is essential for direct prompting on negated Chinese questions. Saved: `results/h5/20260610T122238Z/evaluation_ablation_no_reframe.json`
+
+Flag naming: `direct_no_reframe=False` (default) = **with** reframe + invert (official direct).
+
+---
+
+### Infrastructure: H6 robustness Condor fix (jobs 49849/49850 → 49851/49852)
+
+Both H6 robustness jobs failed immediately:
+```
+ERROR: adapter not found: $HOME/ds2026-H5H6-ID9-team_9/checkpoints/h6/20260610T125125Z
+```
+**Cause:** HTCondor `environment = "..."` does not expand `$HOME` — literal string passed to bash.
+
+**Fix:** Removed `ADAPTER_DIR=$HOME/...` from `run_h6_robustness_400.sub`; wrapper defaults to `$REPO_ROOT/checkpoints/h6/20260610T125125Z`. Added guard in `run_h6_robustness_400_condor.sh` for literal `$HOME` paths.
+
+---
+
+### Results: H6 benchmark eval — FT vs few-shot with H5-style tables (job 49895)
+
+Added `scripts/run_h6_benchmark_eval.sub` + enhanced `evaluate_h6.py` (overall, reasoning quality, complexity/ambiguity subgroups). Job **49895** (`RUN_ID=20260614T200cases_h6_ft_fs`) reproduced official numbers exactly on fresh inference.
+
+Output: `results/h6/20260614T200cases_h6_ft_fs/evaluation_summary.json`, log `logs/h6_benchmark_eval.49895.0.out`
+
+Also extended `code/lib/parsing.py` with `extract_h6_reasoning_text()` so reasoning-quality metrics work on terse FT outputs and `Reasoning: … Answer: Yes` few-shot format.
+
+---
+
+### Results: H5 robustness — 400-case chunks (jobs 49830, 49848)
+
+Non-overlapping test slices in sorted file order (`--skip-cases`):
+
+| Chunk | Job | Cases | Rows | RUN_ID |
+|-------|-----|-------|------|--------|
+| 1 | 49830 | 1–400 | 5,539 | `20260613T400cases` |
+| 2 | 49848 | 401–800 | 5,510 | `20260613T400cases_b` |
+
+**Chunk 1 (49830):**
+
+| Arm | AccCov |
+|-----|--------|
+| Direct | 91.9% |
+| CoT | 93.3% |
+| McNemar | p = 0.002, +1.4 pp |
+| Complex | +2.1 pp, p = 0.0003 |
+
+**Chunk 2 (49848):**
+
+| Arm | AccCov |
+|-----|--------|
+| Direct | 92.0% |
+| CoT | 93.7% |
+| McNemar | p = 5.8×10⁻⁵, +1.8 pp |
+| Complex | +2.2 pp, p = 0.0002 |
+| Moderate | +1.8 pp, p = 0.028 |
+
+Per-chunk stability: direct ~92%, CoT 93.3% → 93.7%. Effect replicates across slices.
+
+---
+
+### Results: H6 robustness — FT only, 400-case chunks (jobs 49851/49852)
+
+| Chunk | RUN_ID | Rows | AccCov |
+|-------|--------|------|--------|
+| 1 | `20260613T400cases_h6` | 5,539 | 97.1% |
+| 2 | `20260613T400cases_b_h6` | 5,510 | 97.6% |
+
+Few-shot skipped (`SKIP_FEWSHOT=1`) on robustness runs — FT-only generalization check.
+
+---
+
+### Results: Pooled robustness analysis (800 cases, 11,049 rows)
+
+Merged chunk predictions → `results/h5/20260613T800cases_pooled/` and `results/h6/20260613T800cases_pooled/`. Pooled McNemar via `analyze_h5_significance.py`.
+
+**Overall AccCov — pooled vs official 200-case:**
+
+| Method | 200-case (official) | 800-case (pooled) | Δ |
+|--------|---------------------|-------------------|---|
+| H5 direct | 92.1% | **91.9%** | −0.2 pp |
+| H5 CoT | 93.8% | **93.5%** | −0.3 pp |
+| H6 fine-tuned | 97.2% | **97.3%** | +0.1 pp |
+
+All three main methods **stable** at 3.7× scale. Ranking unchanged.
+
+**Pooled head-to-head (800 cases):**
+
+| Method | AccCov | vs H5 direct |
+|--------|--------|--------------|
+| H5 direct | 91.9% | — |
+| H5 CoT | 93.5% | +1.6 pp |
+| H6 fine-tuned | **97.3%** | **+5.4 pp** |
+
+H6 FT vs H5 CoT: **+3.8 pp** on the same 800-case slice.
+
+**H5 CoT significance (pooled, N = 11,049):**
+
+| Metric | Value |
+|--------|-------|
+| CoT − Direct | **+1.57 pp** [+0.95, +2.15] |
+| McNemar | cot-only 670 vs direct-only 497, **p = 4.8×10⁻⁷** |
+| Both correct | 9,663 (87.5%) |
+| Both wrong | 219 (2.0%) |
+
+**Complexity (pooled):**
+
+| Subgroup | N | Direct | CoT | Δ | p |
+|----------|---|--------|-----|---|---|
+| simple | 831 | 95.9% | 95.1% | −0.8 pp | 0.40 |
+| moderate | 3,303 | 92.8% | 93.7% | +0.9 pp | 0.10 |
+| **complex** | **6,915** | **91.1%** | **93.2%** | **+2.2 pp** | **1.3×10⁻⁷** |
+
+**Ambiguity (pooled H5):** direct ambiguous 91.6% / non-amb 94.7%; CoT ambiguous 93.5% / non-amb 93.8%. **H6 FT:** ambiguous 97.2% / non-amb 98.0%.
+
+**Error profiles (pooled 800 cases):**
+
+*Gold = No (false Yes):*
+
+| Method | Wrong / 3,180 | Rate |
+|--------|---------------|------|
+| H5 direct | 163 | 5.1% |
+| H5 CoT | 360 | 11.0% |
+| H6 FT | **113** | **3.6%** |
+
+CoT false-Yes variants (pooled): `cot_pathology` 263, `cot_negation` 78, others 19.
+
+*Gold = Yes (false No):*
+
+| Method | Wrong / 7,869 | Rate |
+|--------|---------------|------|
+| H5 direct | 726 | 9.2% |
+| H5 CoT | 350 | 4.5% |
+| H6 FT | **182** | **2.3%** |
+| H6 few-shot *(200 only)* | 617 | 31.5% |
+
+**H6 complexity (pooled FT):** simple 98.7%, moderate 98.1%, complex 96.8%.
+
+Saved: `results/h5/20260613T800cases_pooled/significance_analysis.json`
+
+---
+
+### Cross-method synthesis (paper-ready, 14.06.2026)
+
+**Locked official table (200 cases / 2,744 rows):**
+
+| Method | AccCov |
+|--------|--------|
+| H5 direct (with reframe) | 92.1% |
+| H5 CoT bucketing | 93.8% |
+| H6 fine-tuned | 97.2% |
+| H6 few-shot (Qwen) | 77.0% |
+
+**Takeaways:**
+1. **H6 QLoRA is the strongest method** — ~97.3% on 800 cases; +5.4 pp over H5 direct, +3.8 pp over H5 CoT; fewer errors on both Yes and No.
+2. **H5 CoT bucketing generalizes** — +1.6 pp at N = 11k, highly significant; gain concentrated in **complex** items (+2.2 pp, p ≈ 10⁻⁷).
+3. **H6 few-shot is not competitive** (77%) — fine-tuning required; do not compare to H5 direct as equivalent baselines.
+4. **H5 CoT trade-off persists at scale:** better Yes recall, worse No precision (pathology overcall). H6 FT improves both.
+5. **Official 200-case numbers remain valid** for the main table; pooled 800-case results support robustness claims without changing method ranking.
+
+**Dataset counts (verified locally):** train 19,396 cases / 267,305 yes-no rows; test 1,159 cases / 15,964 yes-no rows; official benchmark = first 200 test cases → 2,744 yes-no rows.
+
+**Key paths:**
+- Official H5: `results/h5/20260610T122238Z/`
+- Official H6: `results/h6/20260610T125125Z/`, benchmark rerun `results/h6/20260614T200cases_h6_ft_fs/`
+- Pooled robustness: `results/h5/20260613T800cases_pooled/`, `results/h6/20260613T800cases_pooled/`
+- Significance: `results/h5/20260610T122238Z/significance_analysis.json`, pooled `results/h5/20260613T800cases_pooled/significance_analysis.json`
+
+**Next steps for paper:**
+1. Lock intro RQ1–3 and three-method comparison table
+2. Add ablation paragraph (direct no-reframe −4.4 pp)
+3. Add robustness paragraph (800-case pooled, McNemar replication)
+4. Optional: update `report/REPORT.md` with pooled tables
 
 ---

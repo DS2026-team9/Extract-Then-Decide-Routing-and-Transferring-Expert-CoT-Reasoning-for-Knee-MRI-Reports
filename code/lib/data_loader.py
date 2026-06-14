@@ -162,10 +162,12 @@ def load_vqa_rows(
     split: str = "test",
     question_types: set[str] | None = None,
     max_cases: int | None = None,
+    skip_cases: int = 0,
     case_ids: set[str] | None = None,
 ) -> list[VQARow]:
     rows: list[VQARow] = []
     seen_cases = 0
+    skipped = 0
 
     for json_path in _iter_json_files(data_dir, split):
         case = _load_case(json_path)
@@ -180,6 +182,10 @@ def load_vqa_rows(
             question_types=question_types,
         )
         if not case_rows:
+            continue
+
+        if skipped < skip_cases:
+            skipped += 1
             continue
 
         rows.extend(case_rows)

@@ -273,6 +273,7 @@ def _finalize_prediction(
     raw_output: str,
     prompt_type: str,
     question_reframed: bool,
+    direct_no_reframe: bool = False,
 ) -> tuple[str | None, str | None]:
     """Map model output to gold-aligned Yes/No."""
     if prompt_type == "cot" and COT_EXTRACT_THEN_DECIDE:
@@ -281,7 +282,7 @@ def _finalize_prediction(
     repair: str | None = None
     model_pred = extract_yes_no(raw_output, prompt_type=prompt_type)
 
-    if question_reframed and model_pred:
+    if question_reframed and model_pred and not direct_no_reframe:
         model_pred = invert_yes_no(model_pred)
 
     return model_pred, repair
@@ -299,6 +300,7 @@ def run_inference(
     top_p: float = 1.0,
     limit: int | None = None,
     routing: str | None = None,
+    direct_no_reframe: bool = False,
 ) -> list[dict[str, Any]]:
     template_direct = load_prompt_template("direct")
     system_prompt = load_prompt_template("cot_system").strip()
@@ -331,7 +333,10 @@ def run_inference(
 
         if effective_type == "direct":
             negation_note = ""
-            if question_reframed:
+            prompt_question = model_question
+            if direct_no_reframe:
+                prompt_question = original_question
+            elif question_reframed:
                 negation_note = (
                     "Note: The question below is phrased in standard form (asking whether a finding IS present). "
                     "Answer Yes if the condition IS present in the MR findings; No if it is NOT present.\n\n"
@@ -341,7 +346,7 @@ def run_inference(
                 serial_number=row.case_id,
                 examination_method=row.examination_method,
                 mr_findings=row.mr_findings,
-                question=model_question,
+                question=prompt_question,
                 negation_note=negation_note,
             )
             token_limit = MAX_NEW_TOKENS_DIRECT
@@ -386,13 +391,19 @@ def run_inference(
             raw_output=raw_output,
             prompt_type=effective_type,
             question_reframed=question_reframed,
+            direct_no_reframe=direct_no_reframe and effective_type == "direct",
         )
 
         structured_fields = extract_structured_cot_fields(raw_output) if effective_type == "cot" else {}
 
+        effective_prompt_type = prompt_type if prompt_type != "hybrid" else effective_type
+        if direct_no_reframe and effective_type == "direct":
+            effective_prompt_type = "direct_no_reframe"
+
         record: dict[str, Any] = {
             **asdict(row),
-            "prompt_type": prompt_type if prompt_type != "hybrid" else effective_type,
+            "prompt_type": effective_prompt_type,
+            "direct_no_reframe": direct_no_reframe and effective_type == "direct",
             "routing_mode": prompt_type if prompt_type == "hybrid" else routing,
             "routed_to": effective_type if prompt_type == "hybrid" or routing == "hybrid" else None,
             "question_type_heuristic": classify_question_type(row.question),

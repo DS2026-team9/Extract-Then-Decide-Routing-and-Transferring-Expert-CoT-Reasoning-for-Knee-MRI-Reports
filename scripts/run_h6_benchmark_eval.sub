@@ -1,0 +1,31 @@
+# HTCondor: H6 official benchmark — fine-tuned vs few-shot on 200 test cases
+#
+# Produces H5-style evaluation tables (overall, reasoning quality, complexity/ambiguity).
+#
+# Submit:
+#   condor_submit scripts/run_h6_benchmark_eval.sub
+
+universe                = docker
+docker_image            = pytorch/pytorch:2.5.1-cuda12.4-cudnn9-runtime
+executable              = scripts/run_h6_benchmark_eval_condor.sh
+arguments               =
+
+output                  = logs/h6_benchmark_eval.$(ClusterId).$(ProcId).out
+error                   = logs/h6_benchmark_eval.$(ClusterId).$(ProcId).err
+log                     = logs/h6_benchmark_eval.$(ClusterId).log
+
+should_transfer_files   = YES
+when_to_transfer_output = ON_EXIT
+transfer_input_files    = scripts/run_h6_benchmark_eval_condor.sh
+
+request_gpus            = 1
+request_cpus            = 4
+request_memory          = 48G
+request_disk            = 40G
+
+requirements            = UidDomain == "cs.uni-saarland.de"
++WantGPUHomeMounted     = true
+
+environment             = "MAX_CASES=200 MAX_ROWS=2744 RUN_ID=20260614T200cases_h6_ft_fs"
+
+queue 1
