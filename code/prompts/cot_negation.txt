@@ -3,9 +3,10 @@ MR Findings:
 
 {question_block}
 
-Extract evidence for the ORIGINAL question (negation, normality, or absence wording). Do NOT output Yes or No — only structured fields.
+Answer this negation/normalcy question using structured chain-of-thought reasoning. First explain your reasoning in plain language, then fill the structured fields. Do NOT output Yes or No.
 
 <REASONING_CHAIN>
+<CLINICAL_REASONING>[1-2 sentences: what does the report say about this finding, and what does that mean for the original question's semantics?]</CLINICAL_REASONING>
 TARGET_FINDING: [finding or anatomy asked about]
 ORIGINAL_QUESTION_TYPE: [absence_confirmed | normality_confirmed | morphology_normal | morphology_abnormal | unclear]
 QUESTION_SUBTYPE: normality_condition
@@ -14,6 +15,7 @@ MEDICAL_STATUS: [normal | abnormal | not_mentioned | unclear]
 </REASONING_CHAIN>
 
 Rules:
+- CLINICAL_REASONING must be in the same language as the report (Chinese or English)
 - Answer the ORIGINAL question semantics: for "是否未见异常" / "是否正常" / "是否光整", normal/absent findings → MEDICAL_STATUS=normal
 - normal = intact, smooth, no abnormality described
 - abnormal = pathology or definite abnormality described

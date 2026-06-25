@@ -26,7 +26,7 @@ from code.lib.inference import (
     _build_model_and_tokenizer,
     generate_response,
 )
-from code.lib.negation import model_question_for_prompt
+from code.lib.negation import invert_yes_no, model_question_for_prompt
 from code.lib.parsing import parse_h6_vqa_answer
 from code.lib.predictions_io import save_predictions
 from code.lib.prompts import load_prompt_template, render_prompt
@@ -116,14 +116,17 @@ def run_h6_vqa_inference(
     for row in tqdm(selected, desc=f"H6 VQA ({mode})"):
         model_question, question_reframed, _, original_question = model_question_for_prompt(row.question)
         if mode == "fewshot":
+            # Use reframed question so the model sees a standard "does pathology exist?" form,
+            # matching H5-direct's treatment. Prediction is inverted back below.
             system_prompt, user_prompt = build_fewshot_vqa_prompt(
                 case_id=row.case_id,
                 examination_method=row.examination_method,
                 mr_findings=row.mr_findings,
-                question=original_question,
+                question=model_question,
                 demonstrations=demonstrations,
             )
         else:
+            # Fine-tuned model was trained on original (un-reframed) questions; keep as-is.
             user_prompt = render_prompt(
                 load_prompt_template("h6_vqa_user"),
                 serial_number=row.case_id,
@@ -144,6 +147,8 @@ def run_h6_vqa_inference(
             top_p=top_p,
         )
         pred_yes_no = _parse_vqa_prediction(raw_output)
+        if mode == "fewshot" and question_reframed and pred_yes_no:
+            pred_yes_no = invert_yes_no(pred_yes_no)
 
         predictions.append(
             {
@@ -156,6 +161,7 @@ def run_h6_vqa_inference(
                 "original_question": original_question,
                 "model_question": model_question,
                 "question_reframed": question_reframed,
+                "label_inverted": mode == "fewshot" and question_reframed,
                 "raw_output": raw_output,
                 "pred_yes_no": pred_yes_no,
             }

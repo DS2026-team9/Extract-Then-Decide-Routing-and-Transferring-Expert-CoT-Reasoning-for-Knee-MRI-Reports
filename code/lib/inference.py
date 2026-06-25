@@ -421,6 +421,8 @@ def run_inference(
         }
         if structured_fields:
             record["cot_structured_fields"] = structured_fields
+            if structured_fields.get("CLINICAL_REASONING"):
+                record["clinical_reasoning"] = structured_fields["CLINICAL_REASONING"]
         if cot_generation_mode:
             record["cot_generation_mode"] = cot_generation_mode
         if pred_repair:

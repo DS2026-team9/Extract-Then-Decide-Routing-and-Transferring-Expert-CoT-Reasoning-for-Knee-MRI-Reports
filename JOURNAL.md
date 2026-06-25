@@ -676,7 +676,6 @@ Saved: `results/h5/20260613T800cases_pooled/significance_analysis.json`
 
 ### Cross-method synthesis (paper-ready, 14.06.2026)
 
-**Locked official table (200 cases / 2,744 rows):**
 
 | Method | AccCov |
 |--------|--------|
@@ -690,7 +689,6 @@ Saved: `results/h5/20260613T800cases_pooled/significance_analysis.json`
 2. **H5 CoT bucketing generalizes** — +1.6 pp at N = 11k, highly significant; gain concentrated in **complex** items (+2.2 pp, p ≈ 10⁻⁷).
 3. **H6 few-shot is not competitive** (77%) — fine-tuning required; do not compare to H5 direct as equivalent baselines.
 4. **H5 CoT trade-off persists at scale:** better Yes recall, worse No precision (pathology overcall). H6 FT improves both.
-5. **Official 200-case numbers remain valid** for the main table; pooled 800-case results support robustness claims without changing method ranking.
 
 **Dataset counts (verified locally):** train 19,396 cases / 267,305 yes-no rows; test 1,159 cases / 15,964 yes-no rows; official benchmark = first 200 test cases → 2,744 yes-no rows.
 

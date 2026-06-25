@@ -3,9 +3,10 @@ MR Findings:
 
 {question_block}
 
-Extract evidence from the report for this pathology-existence question. Do NOT output Yes or No — only structured fields.
+Answer this pathology-existence question using structured chain-of-thought reasoning. First explain your reasoning in plain language, then fill the structured fields. Do NOT output Yes or No.
 
 <REASONING_CHAIN>
+<CLINICAL_REASONING>[1-2 sentences: what does the report say about this finding, and what does that mean for the question?]</CLINICAL_REASONING>
 TARGET_FINDING: [finding or anatomy asked about]
 ORIGINAL_QUESTION_TYPE: pathology_exists
 QUESTION_SUBTYPE: general_presence
@@ -14,6 +15,7 @@ MEDICAL_STATUS: [normal | abnormal | not_mentioned | unclear]
 </REASONING_CHAIN>
 
 Rules:
+- CLINICAL_REASONING must be in the same language as the report (Chinese or English)
 - abnormal = pathology/tear/signal abnormality/effusion explicitly described
 - normal = structure intact, no abnormality, or unremarkable
 - not_mentioned = report does not discuss this finding

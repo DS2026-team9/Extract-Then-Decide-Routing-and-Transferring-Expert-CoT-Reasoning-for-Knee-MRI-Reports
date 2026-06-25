@@ -80,7 +80,11 @@ def _reparse_h6_vqa_predictions(records: list[dict]) -> list[dict]:
         prompt_type = str(row.get("prompt_type", ""))
         raw_output = row.get("raw_output")
         if prompt_type.startswith("h6_") and prompt_type != "h6_report" and isinstance(raw_output, str):
-            row["pred_yes_no"] = parse_h6_vqa_answer(raw_output)
+            parsed = parse_h6_vqa_answer(raw_output)
+            if row.get("label_inverted"):
+                from code.lib.negation import invert_yes_no
+                parsed = invert_yes_no(parsed)
+            row["pred_yes_no"] = parsed
         updated.append(row)
     return updated
 

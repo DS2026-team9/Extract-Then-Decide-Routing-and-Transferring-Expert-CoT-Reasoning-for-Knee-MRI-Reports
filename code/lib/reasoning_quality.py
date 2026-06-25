@@ -162,11 +162,16 @@ def score_record(
     pred = record.get("pred_yes_no")
     reasoning = resolve_reasoning_text(record)
 
+    # Prefer the free-text CLINICAL_REASONING field for similarity scoring when present,
+    # since the surrounding structured fields dilute similarity against gold CoT prose.
+    clinical_reasoning = str(record.get("clinical_reasoning") or "").strip()
+    similarity_text = clinical_reasoning if clinical_reasoning else reasoning
+
     return {
         "anatomical_relevance": anatomical_relevance(question, reasoning),
         "reason_answer_consistent": reason_answer_consistent(question, reasoning, pred),
         "reason_answer_contradiction": reason_answer_contradiction(question, reasoning, pred),
-        "cot_similarity": cot_reference_similarity(reasoning, gold_cot_1, gold_cot_2),
+        "cot_similarity": cot_reference_similarity(similarity_text, gold_cot_1, gold_cot_2),
         "reasoning_token_count": reasoning_chain_length(reasoning),
         "question_is_negated": is_negated_question(question),
         "reasoning_polarity": pathology_polarity(reasoning) if reasoning else None,

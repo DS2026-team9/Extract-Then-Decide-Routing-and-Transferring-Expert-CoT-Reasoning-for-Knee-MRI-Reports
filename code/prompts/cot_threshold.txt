@@ -3,9 +3,10 @@ MR Findings:
 
 {question_block}
 
-Extract evidence for this threshold diagnostic question. Do NOT output Yes or No — only structured fields.
+Answer this threshold diagnostic question using structured chain-of-thought reasoning. First explain your reasoning in plain language, then fill the structured fields. Do NOT output Yes or No.
 
 <REASONING_CHAIN>
+<CLINICAL_REASONING>[1-2 sentences: what does the report say, does it explicitly meet the threshold condition asked, or only partially?]</CLINICAL_REASONING>
 TARGET_FINDING: [finding or anatomy asked about]
 ORIGINAL_QUESTION_TYPE: pathology_exists
 QUESTION_SUBTYPE: [threshold_condition | grade_condition | surface_reach_or_extension | severe_diagnosis]
@@ -16,6 +17,7 @@ MEDICAL_STATUS: [normal | abnormal | not_mentioned | unclear]
 </REASONING_CHAIN>
 
 Rules:
+- CLINICAL_REASONING must be in the same language as the report (Chinese or English)
 - explicit_positive = report explicitly states the full QUESTION_CONDITION
 - partial_or_indirect = related signal or mild change but full condition not stated
 - mild signal alone without reaching surface / grade / tear → partial_or_indirect, not explicit_positive

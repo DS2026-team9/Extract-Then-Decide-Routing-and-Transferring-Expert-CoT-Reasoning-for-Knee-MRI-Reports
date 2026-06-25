@@ -174,6 +174,7 @@ _CONTINUITY_NORMality_MARKERS = (
 )
 
 _STRUCTURED_FIELD_NAMES = (
+    "CLINICAL_REASONING",
     "QUESTION_TYPE",
     "ORIGINAL_QUESTION_TYPE",
     "QUESTION_SUBTYPE",
@@ -198,6 +199,15 @@ _FIELD_TAG = re.compile(
 
 # Model outputs often use hyphens / mixed case (e.g. <ORIGINAL-question_type>).
 _LOOSE_FIELD_SPECS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "CLINICAL_REASONING",
+        re.compile(
+            r"(?is)"
+            r"(?:<CLINICAL[_-]REASONING\s*>\s*(?P<v1>.*?)\s*</CLINICAL[_-]REASONING>"
+            r"|^CLINICAL[_-]?REASONING\s*:\s*(?P<v2>.+)$)",
+            re.MULTILINE,
+        ),
+    ),
     (
         "QUESTION_TYPE",
         re.compile(
