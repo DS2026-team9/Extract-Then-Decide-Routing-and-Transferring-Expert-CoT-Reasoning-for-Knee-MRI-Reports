@@ -705,3 +705,26 @@ Saved: `results/h5/20260613T800cases_pooled/significance_analysis.json`
 4. Optional: update `report/REPORT.md` with pooled tables
 
 ---
+
+## KW26 - [26.06.2026]
+
+### Decision: No noteworthy model decisions, paper: finish the Model Development & Results sections.
+
+
+---
+
+## KW27 - [01.07.2026]
+
+### Decision: Strengthen the paper’s interpretability and reasoning-quality framing
+
+During the current paper revision, we decided to place greater emphasis on the interpretability of structured CoT outputs alongside diagnostic accuracy. We will conduct additional experiments with reasoning-quality metrics and explain their interpretation more clearly.
+
+**Interpretability:** We will emphasize the model’s structured XML output in the paper as a transparent and auditable representation of its reasoning. A more comprehensive explainability layer may be discussed as future work.
+
+**Reasoning quality:** We plan to add cosine similarity as a measure of semantic similarity between the generated reasoning and the reference CoT annotations.
+
+We will clearly distinguish these automated proxy metrics from evidence of clinically correct or faithful reasoning.
+
+**Paper implication:** The motivation, evaluation, and discussion will connect structured reasoning to more transparent outputs, report reasoning-quality results, and acknowledge the limitations of automated interpretability metrics.
+
+---
