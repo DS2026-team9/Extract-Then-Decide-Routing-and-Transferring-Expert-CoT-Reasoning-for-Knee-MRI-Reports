@@ -355,7 +355,7 @@ After 48263 we went back through the head-to-head errors instead of tweaking pro
 
 ---
 
-## KW25 - [11.06.2026]
+## KW24 - [11.06.2026]
 
 ### Decision: Lock official H5 numbers from extract-then-decide CoT + coverage post-processing
 
@@ -465,7 +465,7 @@ KneeCoT train split counts: **19,396 cases**, **~267k yes/no QA**, **~19k CoT_1/
 
 ---
 
-## KW26 - [14.06.2026]
+## KW24 - [14.06.2026]
 
 ### Results: H6 pipeline complete — official 200-case benchmark (`20260610T125125Z`)
 
