@@ -728,3 +728,158 @@ We will clearly distinguish these automated proxy metrics from evidence of clini
 **Paper implication:** The motivation, evaluation, and discussion will connect structured reasoning to more transparent outputs, report reasoning-quality results, and acknowledge the limitations of automated interpretability metrics.
 
 ---
+
+## KW27 - [10.07.2026]
+
+### Decision:prove the credibility of the results , summarize the limitations, making conclusion and finish the reporting and video
+
+We use the Statistical and Error Analysis to prove the the credibility of our results.
+
+**Bootstrap Confidence Interval**we use it ro confirm that the performance improvement is statistically significant.
+
+**Coverage Analysis**we use it to prove the improvement is not caused by parsing failures, as coverage remains above 99.9%.
+
+**Error Analysis**Structured CoT substantially reduces false negatives, particularly in complex MRI reports with multiple findings.
+
+**Failure Analysis**
+
+
+###Limitations
+
+1 The study evaluates reasoning over MRI report text rather than raw MRI volumes. 
+
+2 KneeCoT contains a strong concentration of complex and ambiguous instances.
+
+3 The deterministic structured-CoT rules were developed using a separate development subset. 
+
+4 Semantic similarity, consistency, and contradiction rate are automatic proxies for reasoning quality
+
+5 The QLoRA configuration was trained with one fixed hyperparameter setting because of limited computational resources
+
+6 We use a single 7B-parameter backbone. The experiment result may are different from the type and the the scale of the model.
+
+
+###Conclusion
+
+1 Question-type-aware structured CoT improves coverage-penalized accuracy over direct prompting while using the same frozen backbone.
+2 QLoRA substantially outperforms the strongest few-shot baseline.
+
+
+### Reporting
+
+Based on our exam 1.0 Paper and our experiment process and data and combinated with relevant requirments of , we write the reporting
+
+
+## Video specs
+- Manim Community Edition, from manim import *
+- 1920x1080, 16:9, -qh (high quality) render config
+- Each section is its own Scene subclass in its own file, named scene_01_title.py,
+  scene_02_motivation.py, etc., so they render independently
+- No audio/voiceover syncing needed — I'll record narration separately over the video
+- Target roughly 25-40 seconds of animation per scene (except Scene 5 and 6, which can
+  run a bit longer since they carry the most content)
+- Color palette: background NAVY = "#0B3B45", secondary TEAL = "#0E7C86", light teal
+  TEAL_LIGHT = "#5FB3B0", accent AMBER = "#E8964B", light background BG_LIGHT = "#F6FAFA",
+  body text INK = "#13293B", muted MUTED = "#5B7480". Use NAVY or BG_LIGHT as scene
+  backgrounds (alternate per the structure below), AMBER only for the single most
+  important number/phrase per scene.
+
+## Content — do not invent or round any numbers differently than given here
+
+### Scene 1 — Title (NAVY background)
+- Title text, two-line: "Chain-of-Thought Reasoning" / "for Knee MRI Diagnosis"
+- Subtitle: "Making diagnostic reasoning explicit, auditable, and measurable"
+- Small label above title: "DS2026 · TEAM 9"
+- Animate: label fades in, title writes in (Write or AddTextLetterByLetter), subtitle
+  fades in after
+- A subtle recurring visual motif: 3 small connected dots (like a reasoning chain) —
+  reuse this motif briefly in later scenes when reasoning/CoT is discussed
+
+### Scene 2 — Motivation (BG_LIGHT background)
+- Header: "A diagnosis without a reason"
+- Two side-by-side cards that animate in (slide up + fade):
+  - Left card (white/light): "Today's systems" → "Meniscus tear: YES" (YES in red)
+    → caption "No evidence. No trace. Nothing for a clinician to check."
+  - Right card (NAVY fill): "What clinicians need" → "Meniscus tear: YES" (YES in AMBER)
+    → caption "→ because posterior horn signal reaches the articular surface."
+- Animate the right card appearing ~1s after the left, to emphasize contrast
+
+### Scene 3 — The Gap (BG_LIGHT background)
+- Header: "Reasoning has a blind spot", subheader: "Two research lines that never overlapped"
+- Two rows that draw in sequentially:
+  1. "Knee MRI systems (e.g. MRNet)" — "Classify abnormalities, ACL and meniscal tears —
+     accurately, but as a final label with no supporting rationale."
+  2. "Medical Chain-of-Thought" — "Explored for chest X-rays and general medical QA —
+     explicit reasoning, improved trust — but knee MRI is untouched."
+- A closing NAVY bar slides in beneath both: "The overlap — explicit, auditable reasoning
+  for knee MRI — is exactly where this project sits." (last clause in AMBER)
+
+### Scene 4 — Research Questions (NAVY background)
+- Header: "Two questions"
+- Two cards appear side by side (or one after another):
+  - RQ1 (tag in AMBER): "Does question-type-aware structured reasoning, with a
+    deterministic evidence-to-label rule, beat direct Yes/No prompting — especially on
+    pathologically complex cases?"
+  - RQ2 (tag in AMBER): "Given expert reasoning annotations, does fine-tuning (QLoRA)
+    transfer that knowledge better than showing it as few-shot demonstrations?"
+
+### Scene 5 — Four Pipelines (BG_LIGHT background) — most important scene, take your time
+- Header: "Four ways to reason — one fair comparison"
+- Subheader: "Same frozen backbone (Qwen2.5-7B-Instruct), same data, same evaluation —
+  only the reasoning strategy changes"
+- Four cards animate in left to right, each with a short label + one-line description:
+  1. Direct — "Single-turn Yes/No. No reasoning trace — the floor every other method
+     must beat."
+  2. Structured CoT — "Routes each question by type, extracts evidence fields, then a
+     deterministic rule decides." (this card highlighted — fill NAVY instead of white)
+  3. Few-shot CoT — "Same idea — transferred via expert demonstrations in the prompt,
+     no training."
+  4. QLoRA — "Same expert reasoning — transferred into the model's weights via
+     fine-tuning."
+- Small arrow/exchange icon or connector animates between each card as it appears
+- Consider a simple flow diagram version of this too if time allows: an input box
+  ("MRI report + question") branching into the four strategy boxes, converging into
+  an output box ("Yes / No + evidence")
+
+### Scene 6 — Results (BG_LIGHT background)
+- Header: "The results"
+- Animated bar chart (use Manim's BarChart or build with Rectangle mobjects), four bars:
+  Direct = 0.920, Few-shot = 0.909, Structured CoT = 0.935, QLoRA = 0.973
+  (bar colors: MUTED, TEAL_LIGHT, TEAL, AMBER respectively; y-axis 0.85–1.0)
+  - Bars should grow/animate in from 0 to their value
+  - Label each bar with its value once it settles
+- Alongside or after the chart, three stat callouts animate in one at a time as big
+  numbers with small captions:
+  - "+2.1pp" — "Structured CoT over direct, on complex cases (p < 10⁻⁶)"
+  - "0.973" — "QLoRA coverage-penalized accuracy — the strongest overall"
+  - "+6.4pp" — "QLoRA over the strongest few-shot baseline"
+
+### Scene 7 — Takeaway (NAVY background)
+- A balance-scale icon or simple shape draws in at top
+- Header text writes in: "Reasoning helps most exactly where it matters most"
+- Below it, a sentence with two AMBER-highlighted phrases fades in:
+  "Structured evidence + a transparent rule beats direct prompting on complex, ambiguous
+  cases — and fine-tuning transfers expert judgment better than showing it examples."
+- A thin line, then smaller italic text fades in: "Let's see it on a real case —"
+
+### Scene 8 — Demo divider (BG_LIGHT background)
+- A large play-button shape (circle + triangle) animates in at center
+- "Live Demo" writes in below it
+- Small caption: "Structured CoT catching a pathology that direct prompting missed"
+- This is just a clean transition point — my actual demo will be a screen recording
+  spliced in after this scene, not part of the Manim animation
+
+## Technical notes
+- Use Write() for titles, FadeIn(shift=UP*0.3) for cards/text blocks, Create() for
+  shapes/lines, Transform/ReplacementTransform where one element morphs into another
+  (e.g., bars growing) rather than abrupt cuts
+- Keep each scene's animations paced for someone reading it aloud at natural speed —
+  don't rush multiple text blocks onto screen simultaneously
+- Add self.wait() calls of appropriate length after each beat so the video has room
+  for narration timing (I'll trim/extend in editing afterward)
+- After generating all scenes, give me the exact manim render command for each file
+  (e.g. manim -qh scene_05_pipelines.py FourPipelines) and confirm total estimated
+  runtime per scene
+
+Please build this scene by scene, and check in after each one so I can review before
+moving to the next.
