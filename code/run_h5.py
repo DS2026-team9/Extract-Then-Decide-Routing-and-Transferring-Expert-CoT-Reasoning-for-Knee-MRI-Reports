@@ -34,6 +34,16 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Direct ablation only: use original question with no reframe/invert.",
     )
+    parser.add_argument(
+        "--cot-no-routing",
+        action="store_true",
+        help="CoT ablation: disable question-type routing; use the generic cot.txt template for all questions.",
+    )
+    parser.add_argument(
+        "--cot-self-decode",
+        action="store_true",
+        help="CoT ablation: use the model's own FINAL_DIAGNOSIS instead of the deterministic extract-then-decide labeler.",
+    )
     return parser.parse_args()
 
 
@@ -43,12 +53,24 @@ def main(args: argparse.Namespace | None = None) -> None:
     args = args or parse_args()
     if args.direct_no_reframe and args.prompt_type != "direct":
         raise ValueError("--direct-no-reframe applies only to --prompt-type direct")
+    if (args.cot_no_routing or args.cot_self_decode) and args.prompt_type != "cot":
+        raise ValueError("--cot-no-routing/--cot-self-decode apply only to --prompt-type cot")
+
+    ablation_tag = ""
+    if args.cot_no_routing and args.cot_self_decode:
+        ablation_tag = "cot_generic_selfdecode"
+    elif args.cot_no_routing:
+        ablation_tag = "cot_generic_deterministic"
+    elif args.cot_self_decode:
+        ablation_tag = "cot_routed_selfdecode"
 
     run_id = args.run_id or default_run_id()
     if args.output is not None:
         output = args.output
     elif args.direct_no_reframe:
         output = DEFAULT_RESULTS_DIR / run_id / "predictions_direct_no_reframe.jsonl"
+    elif ablation_tag:
+        output = DEFAULT_RESULTS_DIR / run_id / f"predictions_{ablation_tag}.jsonl"
     else:
         output = DEFAULT_RESULTS_DIR / run_id / f"predictions_{args.prompt_type}.jsonl"
 
@@ -73,6 +95,8 @@ def main(args: argparse.Namespace | None = None) -> None:
         top_p=args.top_p,
         limit=args.max_rows,
         direct_no_reframe=args.direct_no_reframe,
+        cot_force_variant="cot" if args.cot_no_routing else None,
+        cot_extract_then_decide=False if args.cot_self_decode else None,
     )
     save_predictions(predictions, output)
 
@@ -85,7 +109,7 @@ def main(args: argparse.Namespace | None = None) -> None:
         "output": str(output),
         "n_predictions": len(predictions),
     }
-    meta_name = "direct_no_reframe" if args.direct_no_reframe else args.prompt_type
+    meta_name = "direct_no_reframe" if args.direct_no_reframe else (ablation_tag or args.prompt_type)
     metadata_path = output.parent / f"metadata_{meta_name}.json"
     metadata_path.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
     print(f"Saved {len(predictions)} predictions to {output}")

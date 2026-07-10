@@ -1,0 +1,27 @@
+# HTCondor job: translate demo cases (Chinese -> English) with local Qwen.
+#
+# Submit:
+#   condor_submit scripts/run_translate_demo.sub
+
+universe                = docker
+docker_image            = pytorch/pytorch:2.5.1-cuda12.4-cudnn9-runtime
+executable              = scripts/run_translate_demo_condor.sh
+arguments               =
+
+output                  = logs/translate_demo.$(ClusterId).$(ProcId).out
+error                   = logs/translate_demo.$(ClusterId).$(ProcId).err
+log                     = logs/translate_demo.$(ClusterId).log
+
+should_transfer_files   = YES
+when_to_transfer_output = ON_EXIT
+transfer_input_files    = scripts/run_translate_demo_condor.sh
+
+request_gpus            = 1
+request_cpus            = 4
+request_memory          = 48G
+request_disk            = 20G
+
+requirements            = UidDomain == "cs.uni-saarland.de"
++WantGPUHomeMounted     = true
+
+queue 1

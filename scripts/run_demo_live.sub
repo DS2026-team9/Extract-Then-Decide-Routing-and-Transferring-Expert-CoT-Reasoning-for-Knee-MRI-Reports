@@ -1,0 +1,29 @@
+# HTCondor job: run the Streamlit demo inside a GPU container (enables Live Inference).
+#
+#   condor_submit scripts/run_demo_live.sub
+# then reach it (see comments below) via condor_ssh_to_job port forwarding.
+
+universe                = docker
+docker_image            = pytorch/pytorch:2.5.1-cuda12.4-cudnn9-runtime
+executable              = scripts/run_demo_live.sh
+arguments               =
+
+output                  = logs/demo_live.$(ClusterId).$(ProcId).out
+error                   = logs/demo_live.$(ClusterId).$(ProcId).err
+log                     = logs/demo_live.$(ClusterId).log
+
+should_transfer_files   = YES
+when_to_transfer_output = ON_EXIT
+transfer_input_files    = scripts/run_demo_live.sh
+
+request_gpus            = 1
+request_cpus            = 4
+request_memory          = 32G
+request_disk            = 20G
+
+requirements            = UidDomain == "cs.uni-saarland.de"
++WantGPUHomeMounted     = true
+
+environment             = "DEMO_PORT=8501"
+
+queue 1

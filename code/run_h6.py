@@ -13,6 +13,7 @@ from code.lib.h6_config import (
     DEFAULT_H6_PROCESSED_DIR,
     DEFAULT_H6_RESULTS_DIR,
     H6_FEWSHOT_BASE_MODEL,
+    H6_FEWSHOT_EXAMPLE_CASES,
     H6_FT_BASE_MODEL,
     H6_MAX_NEW_TOKENS_REPORT,
     H6_MAX_NEW_TOKENS_VQA,
@@ -52,6 +53,18 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--max-new-tokens", type=int, default=None)
     parser.add_argument("--temperature", type=float, default=0.0)
     parser.add_argument("--no-4bit", action="store_true")
+    parser.add_argument(
+        "--fewshot-k",
+        type=int,
+        default=H6_FEWSHOT_EXAMPLE_CASES,
+        help="Number of in-context demonstrations for few-shot mode.",
+    )
+    parser.add_argument(
+        "--fewshot-strategy",
+        choices=["random", "type_matched"],
+        default="random",
+        help="random: one fixed demo set; type_matched: demos from the query's CoT-variant bucket.",
+    )
     return parser.parse_args()
 
 
@@ -81,6 +94,8 @@ def main() -> None:
             max_new_tokens=max_new_tokens,
             temperature=args.temperature,
             limit=args.max_rows,
+            n_examples=args.fewshot_k,
+            fewshot_strategy=args.fewshot_strategy,
         )
     else:
         if args.adapter_dir is None:

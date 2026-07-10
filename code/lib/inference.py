@@ -206,6 +206,7 @@ def generate_cot_response(
     max_new_tokens: int,
     temperature: float,
     top_p: float,
+    extract_then_decide: bool = COT_EXTRACT_THEN_DECIDE,
 ) -> tuple[str, str]:
     """Two-stage CoT: reason first; if XML incomplete, force a short FINAL_DIAGNOSIS pass."""
     formatted = _format_chat_prompt(tokenizer, prompt, system_prompt=system_prompt)
@@ -229,7 +230,7 @@ def generate_cot_response(
 
     stage1_clean = normalize_model_output(stage1, assistant_prefill=COT_ASSISTANT_PREFILL or None)
 
-    if COT_EXTRACT_THEN_DECIDE:
+    if extract_then_decide:
         if "</REASONING_CHAIN>" not in stage1_clean.upper():
             stage1_clean = stage1_clean.rstrip() + "\n</REASONING_CHAIN>"
         return stage1_clean, "extract_pass"
@@ -274,15 +275,18 @@ def _finalize_prediction(
     prompt_type: str,
     question_reframed: bool,
     direct_no_reframe: bool = False,
+    extract_then_decide: bool = COT_EXTRACT_THEN_DECIDE,
 ) -> tuple[str | None, str | None]:
     """Map model output to gold-aligned Yes/No."""
-    if prompt_type == "cot" and COT_EXTRACT_THEN_DECIDE:
+    if prompt_type == "cot" and extract_then_decide:
         return finalize_cot_prediction(question=question, raw_output=raw_output)
 
     repair: str | None = None
     model_pred = extract_yes_no(raw_output, prompt_type=prompt_type)
 
-    if question_reframed and model_pred and not direct_no_reframe:
+    # Direct arm answers the reframed question, so its Yes/No must be inverted back.
+    # CoT self-decode answers the ORIGINAL question directly, so no inversion is applied.
+    if prompt_type != "cot" and question_reframed and model_pred and not direct_no_reframe:
         model_pred = invert_yes_no(model_pred)
 
     return model_pred, repair
@@ -301,9 +305,16 @@ def run_inference(
     limit: int | None = None,
     routing: str | None = None,
     direct_no_reframe: bool = False,
+    cot_force_variant: str | None = None,
+    cot_extract_then_decide: bool | None = None,
 ) -> list[dict[str, Any]]:
     template_direct = load_prompt_template("direct")
     system_prompt = load_prompt_template("cot_system").strip()
+    # Ablation toggles: cot_force_variant disables question-type routing (single template);
+    # cot_extract_then_decide=False lets the model emit its own Yes/No instead of the rule engine.
+    extract_then_decide = (
+        COT_EXTRACT_THEN_DECIDE if cot_extract_then_decide is None else cot_extract_then_decide
+    )
     if max_new_tokens is None:
         max_new_tokens = MAX_NEW_TOKENS_COT if prompt_type in {"cot", "hybrid"} else MAX_NEW_TOKENS_DIRECT
 
@@ -328,7 +339,12 @@ def run_inference(
         else:
             effective_type = prompt_type
 
-        cot_variant = None if effective_type == "direct" else select_cot_prompt_variant(row.question)
+        if effective_type == "direct":
+            cot_variant = None
+        elif cot_force_variant:
+            cot_variant = cot_force_variant
+        else:
+            cot_variant = select_cot_prompt_variant(row.question)
         template = template_direct if effective_type == "direct" else load_prompt_template(cot_variant)
 
         if effective_type == "direct":
@@ -372,6 +388,7 @@ def run_inference(
                 max_new_tokens=token_limit,
                 temperature=temperature,
                 top_p=top_p,
+                extract_then_decide=extract_then_decide,
             )
         else:
             raw_output = generate_response(
@@ -392,6 +409,7 @@ def run_inference(
             prompt_type=effective_type,
             question_reframed=question_reframed,
             direct_no_reframe=direct_no_reframe and effective_type == "direct",
+            extract_then_decide=extract_then_decide,
         )
 
         structured_fields = extract_structured_cot_fields(raw_output) if effective_type == "cot" else {}
@@ -409,6 +427,8 @@ def run_inference(
             "question_type_heuristic": classify_question_type(row.question),
             "question_subtype_heuristic": classify_question_subtype(row.question),
             "cot_prompt_variant": cot_variant,
+            "cot_no_routing": bool(cot_force_variant) if effective_type == "cot" else None,
+            "cot_extract_then_decide": extract_then_decide if effective_type == "cot" else None,
             "model_name": model_name,
             "prompt": prompt,
             "original_question": original_question,

@@ -15,12 +15,14 @@ from code.lib.h6_config import (
 )
 from code.lib.h6_dataset import (
     SFTExample,
+    bucket_demonstrations_by_variant,
     build_fewshot_vqa_prompt,
     build_report_sft_example,
     build_vqa_sft_example,
     iter_report_eval_cases,
     load_sft_jsonl,
     select_fewshot_demonstrations,
+    select_fewshot_demonstrations_type_matched,
 )
 from code.lib.inference import (
     _build_model_and_tokenizer,
@@ -71,6 +73,8 @@ def run_h6_vqa_inference(
     temperature: float = 0.0,
     top_p: float = 1.0,
     limit: int | None = None,
+    n_examples: int = H6_FEWSHOT_EXAMPLE_CASES,
+    fewshot_strategy: str = "random",
 ) -> list[dict[str, Any]]:
     if mode == "finetuned":
         base_model = model_name or H6_FT_BASE_MODEL
@@ -80,6 +84,7 @@ def run_h6_vqa_inference(
         raise ValueError(f"Unsupported H6 VQA mode: {mode}")
 
     demonstrations: list[SFTExample] = []
+    demo_buckets: dict[str, list[SFTExample]] | None = None
     if mode == "fewshot":
         if not fewshot_jsonl:
             raise ValueError("fewshot_jsonl is required for few-shot H6 inference")
@@ -96,10 +101,15 @@ def run_h6_vqa_inference(
             for record in demo_records
             if record.get("task") == "vqa_cot"
         ]
-        demonstrations = select_fewshot_demonstrations(
-            demo_examples,
-            n_examples=H6_FEWSHOT_EXAMPLE_CASES,
-        )
+        if fewshot_strategy == "type_matched":
+            # Demos are selected per-row from the query's CoT-variant bucket.
+            demo_buckets = bucket_demonstrations_by_variant(demo_examples)
+        else:
+            # Random: one fixed demonstration set shared across all queries.
+            demonstrations = select_fewshot_demonstrations(
+                demo_examples,
+                n_examples=n_examples,
+            )
 
     torch, model, tokenizer = _load_model(
         model_name=base_model,
@@ -118,12 +128,20 @@ def run_h6_vqa_inference(
         if mode == "fewshot":
             # Use reframed question so the model sees a standard "does pathology exist?" form,
             # matching H5-direct's treatment. Prediction is inverted back below.
+            if demo_buckets is not None:
+                row_demos = select_fewshot_demonstrations_type_matched(
+                    demo_buckets,
+                    row.question,
+                    n_examples=n_examples,
+                )
+            else:
+                row_demos = demonstrations
             system_prompt, user_prompt = build_fewshot_vqa_prompt(
                 case_id=row.case_id,
                 examination_method=row.examination_method,
                 mr_findings=row.mr_findings,
                 question=model_question,
-                demonstrations=demonstrations,
+                demonstrations=row_demos,
             )
         else:
             # Fine-tuned model was trained on original (un-reframed) questions; keep as-is.
@@ -162,6 +180,8 @@ def run_h6_vqa_inference(
                 "model_question": model_question,
                 "question_reframed": question_reframed,
                 "label_inverted": mode == "fewshot" and question_reframed,
+                "fewshot_k": n_examples if mode == "fewshot" else None,
+                "fewshot_strategy": fewshot_strategy if mode == "fewshot" else None,
                 "raw_output": raw_output,
                 "pred_yes_no": pred_yes_no,
             }

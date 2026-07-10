@@ -19,6 +19,8 @@ _CONCLUSION_ANSWER = re.compile(
     re.IGNORECASE | re.DOTALL,
 )
 _TOKEN = re.compile(r"[a-zA-Z0-9\u4e00-\u9fff]+")
+# Strips leading "Yes\u3002" / "No\u3002" / "Yes. " / "No. " from gold QA answers.
+_GOLD_PREFIX = re.compile(r"^(Yes|No)[\u3002.]?\s*", re.IGNORECASE)
 
 
 def anatomy_groups_in_text(text: str) -> set[str]:
@@ -103,8 +105,26 @@ def reason_answer_contradiction(
     return actual != expected
 
 
+# CJK characters are meaningful units on their own; Latin/digit runs are words.
+# Splitting Chinese into individual characters (rather than punctuation-delimited
+# clauses) is standard practice for Chinese ROUGE/BLEU-style overlap.
+_CJK = re.compile(r"[一-鿿]")
+_SENT_SPLIT = re.compile(r"[。；！？.;!?\n]+")
+
+
+def _tokens(text: str) -> list[str]:
+    """Character-level tokens for CJK, word-level for Latin/digits."""
+    out: list[str] = []
+    for match in re.finditer(r"[a-zA-Z0-9]+|[一-鿿]", text.lower()):
+        tok = match.group(0)
+        # keep single CJK chars and Latin words of length >= 2 (drops stray letters)
+        if _CJK.match(tok) or len(tok) > 1:
+            out.append(tok)
+    return out
+
+
 def _tokenize(text: str) -> set[str]:
-    return {tok.lower() for tok in _TOKEN.findall(text) if len(tok) > 1}
+    return set(_tokens(text))
 
 
 def jaccard_similarity(a: str, b: str) -> float:
@@ -115,8 +135,8 @@ def jaccard_similarity(a: str, b: str) -> float:
 
 
 def rouge_l_recall(reference: str, hypothesis: str) -> float:
-    ref_tokens = _TOKEN.findall(reference.lower())
-    hyp_tokens = _TOKEN.findall(hypothesis.lower())
+    ref_tokens = _tokens(reference)
+    hyp_tokens = _tokens(hypothesis)
     if not ref_tokens or not hyp_tokens:
         return 0.0
     matcher = SequenceMatcher(None, ref_tokens, hyp_tokens)
@@ -124,31 +144,68 @@ def rouge_l_recall(reference: str, hypothesis: str) -> float:
     return match.size / len(ref_tokens)
 
 
+def _segments(text: str) -> list[str]:
+    """Split a reference chain into sentences/segments for local best-match scoring."""
+    return [seg.strip() for seg in _SENT_SPLIT.split(text) if seg.strip()]
+
+
 def cot_reference_similarity(
     reasoning: str | None,
     gold_cot_1: str | None,
     gold_cot_2: str | None,
 ) -> float | None:
-    """max(Jaccard, ROUGE-L recall) against CoT_1 or CoT_2 (case-level references)."""
+    """Best local overlap of the reasoning against the gold CoT references.
+
+    The gold CoT_1/CoT_2 are long, case-level prose covering every finding, while
+    the model reasoning targets one question. Comparing against the whole reference
+    is dominated by length mismatch, so we score against the best-matching segment
+    (sentence) of each reference and take the maximum. Tokenization is
+    character-level for Chinese so overlap is measured on real shared content.
+    """
     if not reasoning or not (gold_cot_1 or gold_cot_2):
         return None
-    scores: list[float] = []
+    best = 0.0
     for reference in (gold_cot_1, gold_cot_2):
         if not reference:
             continue
-        scores.append(
-            max(
-                jaccard_similarity(reasoning, reference),
-                rouge_l_recall(reference, reasoning),
+        for segment in _segments(reference):
+            sim = max(
+                jaccard_similarity(reasoning, segment),
+                rouge_l_recall(segment, reasoning),
             )
-        )
-    return max(scores) if scores else None
+            if sim > best:
+                best = sim
+    return best
+
+
+def gold_rationale_overlap(
+    reasoning: str | None,
+    gold_answer: str | None,
+) -> float | None:
+    """max(Jaccard, ROUGE-L recall) between model reasoning and the gold QA rationale.
+
+    The gold answer format is "Yes。<rationale>" or "No。<rationale>".
+    We strip the Yes/No prefix so the comparison is rationale-to-rationale,
+    not label-to-label. Items where the gold answer is a bare Yes/No with no
+    rationale clause are skipped (return None).
+    """
+    if not reasoning or not gold_answer:
+        return None
+    rationale = _GOLD_PREFIX.sub("", gold_answer).strip()
+    if not rationale:
+        return None
+    return max(
+        jaccard_similarity(reasoning, rationale),
+        rouge_l_recall(rationale, reasoning),
+    )
 
 
 def reasoning_chain_length(reasoning: str | None) -> int | None:
     if not reasoning:
         return None
-    return len(_TOKEN.findall(reasoning))
+    # Character-level for CJK, word-level for Latin; the old punctuation-delimited
+    # regex undercounted Chinese text (a whole clause counted as one token).
+    return len(_tokens(reasoning))
 
 
 def score_record(
@@ -161,6 +218,7 @@ def score_record(
     question = str(record.get("question") or "")
     pred = record.get("pred_yes_no")
     reasoning = resolve_reasoning_text(record)
+    gold_answer = str(record.get("gold_answer") or "")
 
     # Prefer the free-text CLINICAL_REASONING field for similarity scoring when present,
     # since the surrounding structured fields dilute similarity against gold CoT prose.
@@ -172,6 +230,7 @@ def score_record(
         "reason_answer_consistent": reason_answer_consistent(question, reasoning, pred),
         "reason_answer_contradiction": reason_answer_contradiction(question, reasoning, pred),
         "cot_similarity": cot_reference_similarity(similarity_text, gold_cot_1, gold_cot_2),
+        "gold_rationale_overlap": gold_rationale_overlap(similarity_text, gold_answer),
         "reasoning_token_count": reasoning_chain_length(reasoning),
         "question_is_negated": is_negated_question(question),
         "reasoning_polarity": pathology_polarity(reasoning) if reasoning else None,
@@ -207,6 +266,7 @@ def summarize_reasoning_quality(
     consistency = [m["reason_answer_consistent"] for m in scored_rows]
     contradictions = [m["reason_answer_contradiction"] for m in scored_rows]
     similarities = [m["cot_similarity"] for m in scored_rows if m["cot_similarity"] is not None]
+    gold_overlaps = [m["gold_rationale_overlap"] for m in scored_rows if m["gold_rationale_overlap"] is not None]
     lengths = [m["reasoning_token_count"] for m in scored_rows if m["reasoning_token_count"] is not None]
 
     n_scored = sum(
@@ -222,6 +282,8 @@ def summarize_reasoning_quality(
         "reason_answer_consistency_rate": _rate(consistency),
         "contradiction_rate": _rate(contradictions),
         "mean_cot_similarity": (sum(similarities) / len(similarities)) if similarities else None,
+        "mean_gold_rationale_overlap": (sum(gold_overlaps) / len(gold_overlaps)) if gold_overlaps else None,
+        "n_with_gold_rationale": len(gold_overlaps),
         "mean_reasoning_token_count": (sum(lengths) / len(lengths)) if lengths else None,
         "n_with_cot_reference": len(similarities),
     }

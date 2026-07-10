@@ -1,0 +1,31 @@
+# HTCondor job: reference-based LLM-as-Judge for reasoning quality (RQ2).
+# Local Qwen2.5-7B judge (open-source, no external API). Scores a stratified
+# sample of each method's reasoning 1-5 against the per-question gold rationale.
+#
+# Submit:
+#   condor_submit scripts/run_reasoning_judge.sub
+
+universe                = docker
+docker_image            = pytorch/pytorch:2.5.1-cuda12.4-cudnn9-runtime
+executable              = scripts/run_reasoning_judge_condor.sh
+arguments               =
+
+output                  = logs/reasoning_judge.$(ClusterId).$(ProcId).out
+error                   = logs/reasoning_judge.$(ClusterId).$(ProcId).err
+log                     = logs/reasoning_judge.$(ClusterId).log
+
+should_transfer_files   = YES
+when_to_transfer_output = ON_EXIT
+transfer_input_files    = scripts/run_reasoning_judge_condor.sh
+
+request_gpus            = 1
+request_cpus            = 4
+request_memory          = 48G
+request_disk            = 40G
+
+requirements            = UidDomain == "cs.uni-saarland.de"
++WantGPUHomeMounted     = true
+
+environment             = "RUN_ID=20260703T_reasoning_judge_yi PER_METHOD=60 BACKEND=qwen JUDGE_MODEL=01-ai/Yi-1.5-9B-Chat"
+
+queue 1

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import random
+import re
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Iterator
@@ -279,6 +280,56 @@ def select_fewshot_demonstrations(
     rng = random.Random(seed)
     rng.shuffle(vqa_examples)
     return vqa_examples[:n_examples]
+
+
+_DEMO_QUESTION_RE = re.compile(r"Question:\s*(.+)")
+
+
+def _demo_question(example: SFTExample) -> str:
+    """Recover the demonstration's question text from its rendered user prompt."""
+    match = _DEMO_QUESTION_RE.search(example.user_prompt)
+    return match.group(1).strip() if match else ""
+
+
+def bucket_demonstrations_by_variant(
+    examples: list[SFTExample],
+) -> dict[str, list[SFTExample]]:
+    """Group vqa_cot demos by structured-CoT prompt variant (pathology/negation/threshold).
+
+    Uses the same router as the structured-CoT arm so that type-matched few-shot
+    demonstrations parallel the question-type routing used elsewhere.
+    """
+    from code.lib.polarity import select_cot_prompt_variant
+
+    buckets: dict[str, list[SFTExample]] = {}
+    for example in examples:
+        if example.task != "vqa_cot":
+            continue
+        variant = select_cot_prompt_variant(_demo_question(example))
+        buckets.setdefault(variant, []).append(example)
+    return buckets
+
+
+def select_fewshot_demonstrations_type_matched(
+    buckets: dict[str, list[SFTExample]],
+    query_question: str,
+    *,
+    n_examples: int,
+    seed: int = 42,
+) -> list[SFTExample]:
+    """Pick demos from the query's CoT-variant bucket, topping up globally if short."""
+    from code.lib.polarity import select_cot_prompt_variant
+
+    variant = select_cot_prompt_variant(query_question)
+    rng = random.Random(seed + abs(hash(variant)) % 10_000)
+    pool = list(buckets.get(variant, []))
+    rng.shuffle(pool)
+    chosen = pool[:n_examples]
+    if len(chosen) < n_examples:
+        leftovers = [ex for b in buckets.values() for ex in b if ex not in chosen]
+        rng.shuffle(leftovers)
+        chosen.extend(leftovers[: n_examples - len(chosen)])
+    return chosen
 
 
 def iter_report_eval_cases(

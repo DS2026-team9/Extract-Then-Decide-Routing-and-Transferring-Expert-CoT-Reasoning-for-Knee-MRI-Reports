@@ -66,3 +66,4 @@ checkpoints/**/*
 .cursor/
 *.swp
 *~
+video/
