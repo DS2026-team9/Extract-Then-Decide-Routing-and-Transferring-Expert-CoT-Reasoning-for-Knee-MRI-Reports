@@ -1,4 +1,5 @@
-# ds2026-H5H6-ID9-team_9
+# Extract, Then Decide: Routing and Transferring
+Expert CoT Reasoning for Knee MRI Reports
 
 **H5 + H6: Chain-of-Thought reasoning for knee MRI (KneeCoT)**
 
